@@ -5,6 +5,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SetupRecoveryTest {
+    @Test public void opensWifiPickerOnlyOnceWhenTheSavedNetworkHasNotConnected() {
+        assertTrue(WifiPicker.shouldOpen(true, "Xiaomi_Test", 4000, false, false));
+        assertFalse(WifiPicker.shouldOpen(true, "Xiaomi_Test", 3999, false, false));
+        assertFalse(WifiPicker.shouldOpen(true, "Xiaomi_Test", 4000, true, false));
+        assertFalse(WifiPicker.shouldOpen(true, "Xiaomi_Test", 12000, false, true));
+        assertFalse(WifiPicker.shouldOpen(false, "Xiaomi_Test", 12000, false, false));
+        assertFalse(WifiPicker.shouldOpen(true, "", 12000, false, false));
+    }
+
     @Test public void returningToQualcommDoesNotTrustHomeWifiEvenWhenItsGatewayMatches() {
         assertEquals(XiaomiRecovery.Wifi.OTHER, XiaomiRecovery.classify(
                 "192.168.31.1", "Xiaomi_Test", "192.168.31.1", "Home", false));

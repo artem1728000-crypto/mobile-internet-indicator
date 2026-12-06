@@ -97,7 +97,7 @@ final class RouterSupport {
         return value.matches("recording-(start|stop)|click|change|submit|navigation|loaded|"
                 + "(xiaomi|tenda)-button|wifi-save-result--?[0-9]+|disconnected|reconnected|"
                 + "setup-(paused|verified|started|resumed)|step-timeout|reconnect-timeout|timeout-or-network-lost|"
-                + "step-snapshot|wifi-(other-network|unidentified|target-rebound)|navigation-retry|"
+                + "step-snapshot|wifi-(other-network|unidentified|target-rebound|picker-(auto|manual|closed|unavailable))|navigation-retry|"
                 + "welcome|offline|dhcp|wifi-form-ready|wifi-validating|login|login-validating|more|"
                 + "desktop|settings|internet|wait|unknown|null|advance|ready-to-save|panel-confirmed|"
                 + "ax-review|manual-save|open-wan|wan-off|applied|wan(-ready|-saved|-port-1|-restarting|"

@@ -84,6 +84,9 @@ try:
     wait_for("Итог настройки", scroll=True, timeout=50)
     wait_for("Первым портом")
     snapshot("demo-result")
+    wifi_panel = adb("shell", "am", "start", "-W", "-a", "android.settings.panel.action.WIFI").decode()
+    assert "Status: ok" in wifi_panel, wifi_panel
+    snapshot("wifi-panel")
     print("Update, offline home, diagnostics, encrypted profile and complete demo passed on Android 35 at 320 dp / 130% font.")
 finally:
     snapshot("final-screen")

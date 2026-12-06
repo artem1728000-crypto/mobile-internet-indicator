@@ -30,6 +30,7 @@ public final class RouterActivity extends Activity {
     private static final int SAVE_WIFI = 2;
     private static final int SAVE_JOURNAL = 3;
     private static final int READ_RESUME_WIFI = 4;
+    private static final int PICK_WIFI = 5;
     private RouterJournal journal;
     private String journalExport;
     private static final String CAPTURE = """
@@ -80,9 +81,12 @@ public final class RouterActivity extends Activity {
     private SetupProfiles.Profile profile = SetupProfiles.DEFAULT;
     private SetupCheckpoint pending;
     private android.widget.Button resumeButton, mediatekButton, qualcommButton, verifyButton;
+    private android.widget.Button wifiPickerButton;
     private String setupMode = "", originalSsid = "";
     private long setupStarted;
     private boolean wifiSaved, tendaPostCheck, tendaWanVerify;
+    private boolean wifiPickerOpen, wifiPickerShown, resumed, xiaomiPrimaryWifiPending;
+    private long reconnectStarted;
     private boolean xiaomiRetriedWan, tendaRetriedWan;
     private int xiaomiStep;
     private int tendaReconnectAttempts, resultCheck;
@@ -107,7 +111,11 @@ public final class RouterActivity extends Activity {
         Ui.darkSystemBars(this);
         journal = new RouterJournal(this);
         gateway = getIntent().getStringExtra("gateway");
-        if (state != null) capture = state.getString("capture");
+        if (state != null) {
+            capture = state.getString("capture");
+            wifiPickerShown = state.getBoolean("wifiPickerShown");
+            wifiPickerOpen = state.getBoolean("wifiPickerOpen");
+        }
         connectivity = getSystemService(ConnectivityManager.class);
         network = findWifi();
         if (network == null || !connectivity.bindProcessToNetwork(network)) {
@@ -166,6 +174,9 @@ public final class RouterActivity extends Activity {
         progress.onStage(stage -> journal.state(stage == SetupProgress.Stage.RECONNECT ? "waiting" : "running",
                 stage.name(), "", false));
         Ui.add(header, progress.view, 6);
+        wifiPickerButton = Ui.button(this, "Открыть список Wi-Fi", true, () -> openWifiPicker(false));
+        wifiPickerButton.setVisibility(android.view.View.GONE);
+        Ui.add(header, wifiPickerButton, 6);
         resumeButton = Ui.button(this, "Продолжить настройку", true, () -> {
             if (setupActive() && !savingWifi) pauseSetup("Настройка приостановлена. Можно продолжить с этого шага.");
             else if (!setupActive()) resumeSetup();
@@ -274,6 +285,7 @@ public final class RouterActivity extends Activity {
                 : needsWifi ? "Подтвердить Wi-Fi для продолжения" : "Продолжить настройку");
         resumeButton.setEnabled(!savingWifi);
         resumeButton.setVisibility(active || canResume || needsWifi ? android.view.View.VISIBLE : android.view.View.GONE);
+        updateWifiPicker();
         String status = pageFailed ? "Не удалось загрузить панель роутера"
                 : identity == null || identity.firmware().isEmpty() ? "" : "MiWiFi " + identity.firmware();
         routerStatus.setText(status);
@@ -452,6 +464,8 @@ public final class RouterActivity extends Activity {
         lastResult = null;
         verifyButton.setVisibility(android.view.View.GONE);
         wifiSaved = false;
+        xiaomiPrimaryWifiPending = false;
+        if (existingAttempt == 0) wifiPickerShown = false;
         xiaomiRetriedWan = false;
         tendaRetriedWan = false;
         journal.track(setupStarted, mode, identity, existingAttempt != 0, SetupProgress.Stage.PANEL.name());
@@ -619,8 +633,11 @@ public final class RouterActivity extends Activity {
                 progress.show(SetupProgress.Stage.WIFI, "Заполняем настройки Wi-Fi с режимом DHCP.");
             if ("\"applied\"".equals(result)) {
                 xiaomiStep = 3;
+                xiaomiPrimaryWifiPending = true;
                 checkpoint();
                 waitForXiaomiWifi();
+                progress.show(SetupProgress.Stage.RECONNECT, reconnectMessage());
+                updateWifiPicker();
                 return;
             }
             if ("\"wan-ready\"".equals(result)) {
@@ -711,9 +728,10 @@ public final class RouterActivity extends Activity {
         if (xiaomiWaiting) return;
         xiaomiWaiting = true;
         xiaomiReconnectAttempts = 0;
+        reconnectStarted = android.os.SystemClock.elapsedRealtime();
         lastReconnectWifi = null;
-        progress.show(SetupProgress.Stage.RECONNECT, wifiSaved ? "Ждём переподключения к сохранённой сети."
-                : "Подключись к настроенной сети Wi-Fi.");
+        progress.show(SetupProgress.Stage.RECONNECT, reconnectMessage());
+        updateWifiPicker();
         scheduleXiaomi(this::resumeXiaomiAfterReconnect, 2000);
     }
 
@@ -732,7 +750,7 @@ public final class RouterActivity extends Activity {
             XiaomiRecovery.Wifi wifi = XiaomiRecovery.classify(gateway, xiaomiSsid, currentGateway, ssid, same);
             if (wifi != lastReconnectWifi && wifi != XiaomiRecovery.Wifi.TARGET) {
                 journal.event("network", wifi == XiaomiRecovery.Wifi.OTHER ? "wifi-other-network" : "wifi-unidentified");
-                progress.show(SetupProgress.Stage.RECONNECT, "Открой Wi-Fi нужного Xiaomi, чтобы продолжить.");
+                progress.show(SetupProgress.Stage.RECONNECT, reconnectMessage());
             }
             lastReconnectWifi = wifi;
             if (wifi == XiaomiRecovery.Wifi.TARGET && (!same || routerLost || xiaomiReconnectAttempts >= 5)
@@ -742,6 +760,8 @@ public final class RouterActivity extends Activity {
                 routerLost = false;
                 applyingTenda = false;
                 xiaomiWaiting = false;
+                xiaomiPrimaryWifiPending = false;
+                updateWifiPicker();
                 xiaomiPrepared = false;
                 xiaomiAttempts = 0;
                 progress.show(xiaomiStep >= 3 ? SetupProgress.Stage.WAN : SetupProgress.Stage.PANEL,
@@ -752,7 +772,8 @@ public final class RouterActivity extends Activity {
                 scheduleXiaomi(this::runXiaomi, 1500);
                 return;
             }
-        }
+            if (wifi != XiaomiRecovery.Wifi.TARGET) maybeOpenWifiPicker();
+        } else maybeOpenWifiPicker();
         scheduleXiaomi(this::resumeXiaomiAfterReconnect, 2000);
     }
 
@@ -979,8 +1000,10 @@ public final class RouterActivity extends Activity {
         if (session != tendaSession || tendaPostCheck) return;
         tendaPostCheck = true;
         tendaReconnectAttempts = 0;
+        reconnectStarted = android.os.SystemClock.elapsedRealtime();
         progress.show(SetupProgress.Stage.RECONNECT, tendaWanVerify ? "Ждём ответа панели после настройки WAN."
-                : wifiSaved ? "Ждём переподключения к сохранённой сети." : "Подключись к настроенной сети Wi-Fi.");
+                : reconnectMessage());
+        updateWifiPicker();
         browser.postDelayed(() -> verifyTenda(session, true), 3500);
     }
 
@@ -995,6 +1018,7 @@ public final class RouterActivity extends Activity {
             if (candidate == null || !gateway.equals(RouterLink.from(connectivity.getLinkProperties(candidate)).gateway())
                     || !ssidMatches(candidate) || !connectivity.bindProcessToNetwork(candidate)) {
                 browser.postDelayed(() -> verifyTenda(session, true), 2000);
+                maybeOpenWifiPicker();
                 return;
             }
             network = candidate;
@@ -1002,6 +1026,7 @@ public final class RouterActivity extends Activity {
             checkpoint();
             reload = true;
         }
+        maybeOpenWifiPicker();
         if (reload || browserOrigin().isEmpty()) {
             browser.loadUrl("http://" + gateway + "/");
             browser.postDelayed(() -> verifyTenda(session, false), 2000);
@@ -1013,6 +1038,7 @@ public final class RouterActivity extends Activity {
             if (session != tendaSession || isDestroyed() || isFinishing()) return;
             if (checkWan && ("\"login\"".equals(result) || "\"settings\"".equals(result))) {
                 tendaPostCheck = false;
+                updateWifiPicker();
                 tendaStep = "\"login\"".equals(result) ? 30 : 31;
                 tendaAttempt = 0;
                 checkpoint();
@@ -1033,6 +1059,52 @@ public final class RouterActivity extends Activity {
         String expected = tendaSsid != null && !tendaSsid.isEmpty() ? tendaSsid : originalSsid;
         String current = RouterLink.ssid(this, candidate);
         return current.isEmpty() || expected.isEmpty() || expected.equals(current);
+    }
+
+    private String reconnectSsid() {
+        if (xiaomiRunning && xiaomiWaiting && xiaomiPrimaryWifiPending && !xiaomiVerifyWan)
+            return xiaomiSsid;
+        if (tendaPassword != null && tendaPostCheck && !tendaWanVerify && tendaSsid != null
+                && (tendaStep == 10 && !setupMode.equals("Tenda/merge")
+                    || setupMode.equals("Tenda/ax") && (tendaStep == 26 || tendaStep == 27)))
+            return tendaSsid;
+        return "";
+    }
+
+    private String reconnectMessage() {
+        String ssid = reconnectSsid();
+        if (ssid.isEmpty()) return "Ждём ответа роутера по Wi-Fi.";
+        return wifiSaved ? "Ждём сеть «" + ssid + "». При необходимости выбери её в списке Wi-Fi."
+                : "Подключись к сети «" + ssid + "».";
+    }
+
+    private void updateWifiPicker() {
+        if (wifiPickerButton == null) return;
+        wifiPickerButton.setVisibility(reconnectSsid().isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+        wifiPickerButton.setEnabled(!wifiPickerOpen);
+    }
+
+    private void maybeOpenWifiPicker() {
+        if (!resumed || !hasWindowFocus() || wifiPickerOpen || savingWifi) return;
+        String ssid = reconnectSsid();
+        if (ssid.isEmpty()) return;
+        Network candidate = RouterLink.activeWifi(this);
+        boolean connected = candidate != null && XiaomiRecovery.classify(gateway, ssid,
+                RouterLink.from(connectivity.getLinkProperties(candidate)).gateway(), RouterLink.ssid(this, candidate),
+                !routerLost && candidate.equals(network)) == XiaomiRecovery.Wifi.TARGET;
+        if (WifiPicker.shouldOpen(wifiSaved, ssid, android.os.SystemClock.elapsedRealtime() - reconnectStarted,
+                connected, wifiPickerShown)) openWifiPicker(true);
+    }
+
+    private void openWifiPicker(boolean automatic) {
+        if (wifiPickerOpen || savingWifi || reconnectSsid().isEmpty() || isFinishing() || isDestroyed()) return;
+        wifiPickerShown = true;
+        wifiPickerOpen = WifiPicker.open(this, PICK_WIFI);
+        updateWifiPicker();
+        journal.event("android", wifiPickerOpen ? (automatic ? "wifi-picker-auto" : "wifi-picker-manual")
+                : "wifi-picker-unavailable");
+        if (!wifiPickerOpen) progress.show(SetupProgress.Stage.RECONNECT,
+                "Открой настройки Wi-Fi в Android и выбери сеть «" + reconnectSsid() + "».");
     }
 
     private boolean offerWifiSave(String ssid, String password) {
@@ -1173,11 +1245,17 @@ public final class RouterActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        resumed = false;
         if (journal != null && journal.isRecording()) {
             try { journal.export(); }
             catch (java.io.IOException | org.json.JSONException ignored) { }
         }
         super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
     }
 
     private void takeCapture() {
@@ -1205,6 +1283,12 @@ public final class RouterActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PICK_WIFI) {
+            wifiPickerOpen = false;
+            updateWifiPicker();
+            journal.event("android", "wifi-picker-closed");
+            return;
+        }
         if (request == SAVE_WIFI) {
             savingWifi = false;
             renderRouterHeader();
@@ -1268,6 +1352,8 @@ public final class RouterActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("capture", capture);
+        state.putBoolean("wifiPickerShown", wifiPickerShown);
+        state.putBoolean("wifiPickerOpen", wifiPickerOpen);
     }
 
     @Override public void onBackPressed() {
