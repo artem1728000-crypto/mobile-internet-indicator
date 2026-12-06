@@ -82,6 +82,7 @@ public final class RouterActivity extends Activity {
     private SetupCheckpoint pending;
     private android.widget.Button resumeButton, mediatekButton, qualcommButton, verifyButton;
     private android.widget.Button wifiPickerButton;
+    private android.widget.Button homeButton;
     private String setupMode = "", originalSsid = "";
     private long setupStarted;
     private boolean wifiSaved, tendaPostCheck, tendaWanVerify;
@@ -174,6 +175,9 @@ public final class RouterActivity extends Activity {
         progress.onStage(stage -> journal.state(stage == SetupProgress.Stage.RECONNECT ? "waiting" : "running",
                 stage.name(), "", false));
         Ui.add(header, progress.view, 6);
+        homeButton = Ui.button(this, "На главный экран", true, () -> MainActivity.returnFrom(this));
+        homeButton.setVisibility(android.view.View.GONE);
+        Ui.add(header, homeButton, 6);
         wifiPickerButton = Ui.button(this, "Открыть список Wi-Fi", true, () -> openWifiPicker(false));
         wifiPickerButton.setVisibility(android.view.View.GONE);
         Ui.add(header, wifiPickerButton, 6);
@@ -462,6 +466,7 @@ public final class RouterActivity extends Activity {
         setupStarted = existingAttempt == 0 ? System.currentTimeMillis() : existingAttempt;
         setupMode = mode;
         lastResult = null;
+        homeButton.setVisibility(android.view.View.GONE);
         verifyButton.setVisibility(android.view.View.GONE);
         wifiSaved = false;
         xiaomiPrimaryWifiPending = false;
@@ -1159,12 +1164,23 @@ public final class RouterActivity extends Activity {
         checkResultInternet();
     }
 
+    private void showResult(SetupProgress.Stage stage, String message) {
+        progress.show(stage, message);
+        homeButton.setVisibility(android.view.View.VISIBLE);
+        homeButton.post(() -> homeButton.requestRectangleOnScreen(
+                new android.graphics.Rect(0, 0, homeButton.getWidth(), homeButton.getHeight())));
+    }
+
     private void checkResultInternet() {
-        if (lastResult == null || !boundWifi()) return;
+        if (lastResult == null) return;
+        if (!boundWifi()) {
+            showResult(SetupProgress.Stage.DONE, lastResult + "\nИнтернет: проверка по Wi-Fi роутера недоступна.");
+            return;
+        }
         String summary = lastResult;
         verifyButton.setVisibility(android.view.View.VISIBLE);
         verifyButton.setEnabled(false);
-        progress.show(SetupProgress.Stage.VERIFY, summary);
+        showResult(SetupProgress.Stage.VERIFY, summary);
         int check = ++resultCheck;
         Network verified = network;
         new Thread(() -> {
@@ -1172,7 +1188,7 @@ public final class RouterActivity extends Activity {
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed() && check == resultCheck) {
                     verifyButton.setEnabled(true);
-                    progress.show(SetupProgress.Stage.DONE, summary + "\nИнтернет: "
+                    showResult(SetupProgress.Stage.DONE, summary + "\nИнтернет: "
                             + (boundWifi() && verified.equals(network) ? internet : "Wi-Fi сменился во время проверки."));
                 }
             });

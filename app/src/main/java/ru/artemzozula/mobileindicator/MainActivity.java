@@ -23,6 +23,17 @@ import java.util.Date;
 
 public final class MainActivity extends Activity {
     private static final int OPEN_ROUTER = 1;
+    private static final String SHOW_ROUTER_HOME = "showRouterHome";
+
+    static void returnFrom(Activity activity) {
+        // Finishing a router opened for result also returns its recognized identity.
+        if (activity.getCallingActivity() == null) {
+            activity.startActivity(new Intent(activity, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(SHOW_ROUTER_HOME, true));
+        }
+        activity.finish();
+    }
     private TextView transport, headline, detail, sojka, yandex;
     private LinearLayout hero, wifiCard, wifiDetails, routerPanel, diagnosticsPanel;
     private TextView wifiHint;
@@ -161,6 +172,11 @@ public final class MainActivity extends Activity {
         routerTab.setSelected(!diagnostics);
         diagnosticsTab.setTextColor(diagnostics ? Ui.BLUE : Ui.INK);
         routerTab.setTextColor(diagnostics ? Ui.INK : Ui.BLUE);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.getBooleanExtra(SHOW_ROUTER_HOME, false)) showSection(false);
     }
 
     private void showRadio() {

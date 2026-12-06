@@ -19,7 +19,7 @@ public final class SetupDemoActivity extends Activity {
     private int frame;
     private SetupProgress progress;
     private TextView model;
-    private Button next;
+    private Button next, home;
     private final Runnable advance = this::showFrame;
 
     @Override public void onCreate(Bundle state) {
@@ -48,7 +48,10 @@ public final class SetupDemoActivity extends Activity {
         Ui.add(page, model, 16);
         progress = new SetupProgress(this);
         Ui.add(page, progress.view, 8);
-        next = Ui.button(this, "Следующий шаг", true, this::showFrame);
+        home = Ui.button(this, "На главный экран", true, () -> MainActivity.returnFrom(this));
+        home.setVisibility(android.view.View.GONE);
+        Ui.add(page, home, 8);
+        next = Ui.button(this, "Следующий шаг", false, this::showFrame);
         next.setVisibility(android.view.View.GONE);
         Ui.add(page, next, 8);
     }
@@ -71,6 +74,7 @@ public final class SetupDemoActivity extends Activity {
         if (item == null) return;
         progress.show(SetupProgress.Stage.valueOf(item.optString(0)), item.optString(1));
         next.setText(frame < frames.length() ? "Следующий шаг" : "Повторить демонстрацию");
+        home.setVisibility(frame < frames.length() ? android.view.View.GONE : android.view.View.VISIBLE);
         if (frame < frames.length()) main.postDelayed(advance, 3600);
     }
 

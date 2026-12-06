@@ -94,6 +94,9 @@ try:
     wait_for("Итог настройки", scroll=True, timeout=50)
     wait_for("Первым портом")
     snapshot("demo-result")
+    tap("На главный экран", scroll=True)
+    wait_for("Профили установки")
+    snapshot("returned-home")
     wifi_panel = adb("shell", "am", "start", "-W", "-a", "android.settings.panel.action.WIFI").decode()
     assert "Status: ok" in wifi_panel, wifi_panel
     snapshot("wifi-panel")
