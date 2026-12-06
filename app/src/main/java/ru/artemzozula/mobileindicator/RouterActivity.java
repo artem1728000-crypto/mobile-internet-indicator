@@ -207,6 +207,7 @@ public final class RouterActivity extends Activity {
 
     private void renderRouterHeader() {
         routerTitle.setText((identity == null ? "Роутер" : identity.name()) + " · " + gateway);
+        Ui.setRouterLogo(routerTitle, identity == null ? "" : identity.manufacturer());
         String status = pageFailed ? "Не удалось загрузить панель роутера"
                 : identity == null || identity.firmware().isEmpty() ? "" : "MiWiFi " + identity.firmware();
         routerStatus.setText(status);
@@ -235,6 +236,7 @@ public final class RouterActivity extends Activity {
                 identity = found;
                 renderRouterHeader();
                 setResult(RESULT_OK, new Intent().putExtra("routerName", found.name())
+                        .putExtra("routerManufacturer", found.manufacturer())
                         .putExtra("gateway", gateway).putExtra("network", network.getNetworkHandle()));
                 if (found.manufacturer().equals("Tenda")
                         || (!found.model().isEmpty() && !found.firmware().isEmpty())) return;

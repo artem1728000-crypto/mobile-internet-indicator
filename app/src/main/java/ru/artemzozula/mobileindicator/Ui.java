@@ -70,6 +70,16 @@ final class Ui {
         return view;
     }
 
+    static void setRouterLogo(TextView view, String manufacturer) {
+        int logo = switch (manufacturer) {
+            case "Xiaomi" -> R.drawable.logo_xiaomi;
+            case "Tenda" -> R.drawable.logo_tenda;
+            default -> 0;
+        };
+        view.setCompoundDrawablesRelativeWithIntrinsicBounds(logo, 0, 0, 0);
+        view.setCompoundDrawablePadding(logo == 0 ? 0 : dp(view.getContext(), 8));
+    }
+
     static android.widget.Button button(Context c, String title, boolean primary, Runnable action) {
         android.widget.Button view = new android.widget.Button(c);
         view.setText(title);

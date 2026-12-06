@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
     private TextView wifiSignal, wifiFrequency, wifiChannel, wifiSpeed, wifiAddress;
     private Button wifiGateway;
     private Bundle identifiedRouter;
+    private String wifiManufacturer = "";
     private final Runnable renderWifi = new Runnable() {
         @Override public void run() {
             updateWifi();
@@ -91,6 +92,7 @@ public final class MainActivity extends Activity {
         wifiSpeed = wifiRow("Скорость до точки доступа");
         wifiAddress = wifiRow("IP телефона");
         wifiGateway = Ui.button(this, "Шлюз", false, this::openRouter);
+        wifiGateway.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         Ui.add(wifiCard, wifiGateway, 10);
         wifiCard.setVisibility(android.view.View.GONE);
         Ui.add(page, wifiCard, 12);
@@ -204,10 +206,16 @@ public final class MainActivity extends Activity {
         boolean gatewayReady = router != null && !router.gateway().isEmpty();
         wifiGateway.setEnabled(gatewayReady);
         String name = "Шлюз";
+        String manufacturer = "";
         if (gatewayReady && network != null && identifiedRouter != null
                 && network.getNetworkHandle() == identifiedRouter.getLong("network")
                 && router.gateway().equals(identifiedRouter.getString("gateway"))) {
             name = identifiedRouter.getString("routerName", name);
+            manufacturer = identifiedRouter.getString("routerManufacturer", "");
+        }
+        if (!wifiManufacturer.equals(manufacturer)) {
+            Ui.setRouterLogo(wifiGateway, manufacturer);
+            wifiManufacturer = manufacturer;
         }
         wifiGateway.setText(gatewayReady ? name + " · " + router.gateway() + "  ›" : "Шлюз —");
     }
