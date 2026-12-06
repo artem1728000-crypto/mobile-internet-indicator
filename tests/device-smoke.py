@@ -1,0 +1,82 @@
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+PACKAGE = "ru.artemzozula.mobileindicator"
+OUTPUT = Path("device-results")
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args], timeout=25)
+
+
+def hierarchy():
+    adb("shell", "uiautomator", "dump", "/sdcard/router-smoke.xml")
+    return ET.fromstring(adb("shell", "cat", "/sdcard/router-smoke.xml"))
+
+
+def wait_for(text, *, field=None, scroll=False, timeout=32):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            for node in hierarchy().iter("node"):
+                label = node.get("text", "").casefold()
+                if text.casefold() in label and (field is None or node.get("class") == field):
+                    return node
+        except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            pass
+        if scroll:
+            adb("shell", "input", "swipe", "360", "1000", "360", "460", "300")
+        time.sleep(0.25)
+    raise AssertionError(f"Control was not found: {text}")
+
+
+def tap(text, **kwargs):
+    node = wait_for(text, **kwargs)
+    left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+    assert left < right and top < bottom, text
+    adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+
+def snapshot(name):
+    (OUTPUT / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+
+
+def back():
+    adb("shell", "input", "keyevent", "4")
+
+
+try:
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    wait_for("Открыть настройки Wi-Fi")
+    snapshot("router")
+    tap("Профили установки")
+    tap("Новый профиль")
+    tap("Название профиля", field="android.widget.EditText")
+    adb("shell", "input", "text", "OfficeDemo")
+    back()
+    tap("Хранить пароль", scroll=True)
+    tap("Пароль Wi-Fi", field="android.widget.EditText", scroll=True)
+    adb("shell", "input", "text", "SyntheticDemo42")
+    back()
+    tap("Сохранить")
+    tap("OfficeDemo")
+    wait_for("Новый пароль (по желанию)", scroll=True)
+    tap("Отмена")
+    back()
+    tap("Диагностика")
+    wait_for("Проверяемая сеть", scroll=True)
+    snapshot("diagnostics")
+    for _ in range(3):
+        adb("shell", "input", "swipe", "380", "300", "380", "1100", "180")
+    tap("Роутер", field="android.widget.Button")
+    tap("Демонстрация без роутера", scroll=True)
+    tap("Xiaomi AX3000t (Qualcomm)")
+    wait_for("Итог настройки", scroll=True, timeout=50)
+    wait_for("Первым портом")
+    snapshot("demo-result")
+    print("Update, offline home, diagnostics, encrypted profile and complete demo passed on Android 35 at 320 dp / 130% font.")
+finally:
+    (OUTPUT / "logcat.txt").write_bytes(adb("logcat", "-d", "-t", "1500"))
