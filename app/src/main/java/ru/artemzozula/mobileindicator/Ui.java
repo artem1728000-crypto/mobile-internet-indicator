@@ -51,10 +51,13 @@ final class Ui {
 
     static void darkSystemBars(Activity activity) {
         if (Build.VERSION.SDK_INT >= 30) {
-            android.view.WindowInsetsController controller = activity.getWindow().getInsetsController();
-            if (controller != null) controller.setSystemBarsAppearance(0,
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            android.view.View decor = activity.getWindow().getDecorView();
+            decor.post(() -> {
+                android.view.WindowInsetsController controller = decor.getWindowInsetsController();
+                if (controller != null) controller.setSystemBarsAppearance(0,
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            });
         }
     }
 

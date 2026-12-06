@@ -50,8 +50,8 @@ def back():
 
 def open_main():
     adb("shell", "am", "force-stop", PACKAGE)
-    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-    wait_for("Открыть настройки Wi-Fi")
+    print(adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity").decode(), flush=True)
+    wait_for("Профили установки")
 
 
 try:
@@ -83,4 +83,5 @@ try:
     print("Update, offline home, diagnostics, encrypted profile and complete demo passed on Android 35 at 320 dp / 130% font.")
 finally:
     snapshot("final-screen")
-    (OUTPUT / "logcat.txt").write_bytes(adb("logcat", "-d", "-t", "1500"))
+    (OUTPUT / "logcat.txt").write_bytes(adb("logcat", "-d", "-s", "AndroidRuntime:E", "ActivityTaskManager:I"))
+    (OUTPUT / "crashes.txt").write_bytes(adb("logcat", "-b", "crash", "-d"))
