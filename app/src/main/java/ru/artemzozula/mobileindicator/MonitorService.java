@@ -259,6 +259,12 @@ public final class MonitorService extends Service {
         }
     }
 
+    static String routerInternet(Network network) {
+        if (probeHttps(network, SOJKA_URL).responded()) return "Сойка отвечает через Wi-Fi роутера.";
+        if (probeHttps(network, YANDEX_URL).responded()) return "Через Wi-Fi отвечает только ya.ru.";
+        return "HTTPS через Wi-Fi не подтверждён.";
+    }
+
     private void publish(long checkedAt, HttpsResult sojka, long yandexMs, String standard, int dbm) {
         snapshot = new Snapshot(transport, shown.title, shown.icon, checkedAt, sojka,
                 yandexMs, confirmation != null, standard, dbm);

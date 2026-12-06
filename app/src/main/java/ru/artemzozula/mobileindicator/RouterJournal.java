@@ -52,6 +52,7 @@ final class RouterJournal {
     }
 
     private void append(JSONObject entry) throws org.json.JSONException {
+        entry = RouterSupport.sanitize(entry);
         int length = entry.toString().length();
         if (events.length() >= 4000 || size + length > 2000000) { truncated = true; return; }
         size += length;
@@ -60,7 +61,8 @@ final class RouterJournal {
     }
 
     synchronized String export() throws java.io.IOException, org.json.JSONException {
-        if (started == null) return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+        if (started == null) return RouterSupport.sanitize(new JSONObject(
+                new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))).toString(2);
         String json = new JSONObject().put("format", 2).put("startedAt", started)
                 .put("truncated", truncated).put("events", events).toString(2);
         android.util.AtomicFile saved = new android.util.AtomicFile(file);

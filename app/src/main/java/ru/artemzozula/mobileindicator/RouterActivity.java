@@ -30,7 +30,6 @@ public final class RouterActivity extends Activity {
     private static final int SAVE_WIFI = 2;
     private static final int SAVE_JOURNAL = 3;
     private RouterJournal journal;
-    private android.widget.Button journalButton;
     private String journalExport;
     private static final String CAPTURE = """
             (() => {
@@ -76,6 +75,17 @@ public final class RouterActivity extends Activity {
     private TextView routerTitle, routerStatus;
     private int routerPage;
     private boolean pageFailed;
+    private SetupProgress progress;
+    private SetupProfiles.Profile profile = SetupProfiles.DEFAULT;
+    private SetupCheckpoint pending;
+    private android.widget.Button resumeButton, mediatekButton, qualcommButton, verifyButton;
+    private String setupMode = "", originalSsid = "";
+    private long setupStarted;
+    private boolean wifiSaved, tendaPostCheck, tendaWanVerify;
+    private boolean xiaomiRetriedWan, tendaRetriedWan;
+    private int xiaomiStep;
+    private int tendaReconnectAttempts, resultCheck;
+    private String lastResult;
     private String capture;
     private String tendaPassword;
     private int tendaAttempt;
@@ -103,6 +113,9 @@ public final class RouterActivity extends Activity {
             finish();
             return;
         }
+        pending = SetupCheckpoint.read(this);
+        SetupProfiles.migrateLegacy(this, "Xiaomi", getPreferences(MODE_PRIVATE), "xiaomi_password");
+        SetupProfiles.migrateLegacy(this, "Tenda", getSharedPreferences("tenda_setup", MODE_PRIVATE), "last_password");
         if (Build.VERSION.SDK_INT >= 28 && !webViewConfigured) {
             WebView.setDataDirectorySuffix("router");
             webViewConfigured = true;
@@ -113,8 +126,12 @@ public final class RouterActivity extends Activity {
                     if (isDestroyed() || browser == null) return;
                     routerLost = true;
                     journal.event("network", "disconnected");
-                    if (xiaomiRunning && xiaomiVerifyWan && !xiaomiWaiting) {
+                    if (xiaomiRunning && (xiaomiVerifyWan || xiaomiPrepared) && !savingWifi && !xiaomiWaiting) {
                         waitForXiaomiWifi();
+                        return;
+                    }
+                    if (tendaPassword != null && (applyingTenda || tendaPostCheck || tendaWanVerify)) {
+                        if (!tendaPostCheck) startTendaPostCheck(tendaSession);
                         return;
                     }
                     if (applyingTenda || savingWifi || xiaomiWaiting) return;
@@ -142,21 +159,25 @@ public final class RouterActivity extends Activity {
         routerStatus.setVisibility(android.view.View.GONE);
         Ui.add(header, routerTitle, 0);
         Ui.add(header, routerStatus, 2);
+        progress = new SetupProgress(this);
+        Ui.add(header, progress.view, 6);
+        resumeButton = Ui.button(this, "Продолжить настройку", true, this::resumeSetup);
+        resumeButton.setVisibility(android.view.View.GONE);
+        Ui.add(header, resumeButton, 6);
+        verifyButton = Ui.button(this, "Повторить проверку интернета", false, this::checkResultInternet);
+        verifyButton.setVisibility(android.view.View.GONE);
+        Ui.add(header, verifyButton, 6);
         LinearLayout actions = new LinearLayout(this);
         addAction(actions, "Назад", this::onBackPressed);
         addAction(actions, "Обновить", () -> browser.reload());
-        addAction(actions, "Снимок шага", this::takeCapture);
+        addAction(actions, "Диагностика", this::showSupport);
         Ui.add(header, actions, 6);
         tendaButton = Ui.button(this, "Tenda — настроить", true, this::promptTenda);
         Ui.add(header, tendaButton, 6);
         xiaomiActions = new LinearLayout(this);
-        addAction(xiaomiActions, "Xiaomi AX3000t\n(Mediatek)", () -> promptXiaomi("Mediatek"));
-        addAction(xiaomiActions, "Xiaomi AX3000t\n(Qualcomm)", () -> promptXiaomi("Qualcomm"));
+        mediatekButton = addAction(xiaomiActions, "Xiaomi AX3000t\n(Mediatek)", () -> promptXiaomi("Mediatek"));
+        qualcommButton = addAction(xiaomiActions, "Xiaomi AX3000t\n(Qualcomm)", () -> promptXiaomi("Qualcomm"));
         Ui.add(header, xiaomiActions, 6);
-        journalButton = Ui.button(this, "Записать действия настройки", false, this::toggleJournal);
-        Ui.add(header, journalButton, 6);
-        if (journal.hasSaved()) Ui.add(header, Ui.button(this, "Сохранить предыдущий журнал",
-                false, this::exportJournal), 6);
 
         Ui.add(page, header, 0);
 
@@ -201,6 +222,7 @@ public final class RouterActivity extends Activity {
         });
         page.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
+        progress.show(SetupProgress.Stage.PANEL, "Открываем панель по текущему Wi-Fi.");
         browser.loadUrl("http://" + gateway + "/");
     }
 
@@ -210,10 +232,24 @@ public final class RouterActivity extends Activity {
         Ui.setRouterLogo(routerTitle, manufacturer);
         tendaButton.setVisibility("Xiaomi".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
         xiaomiActions.setVisibility("Tenda".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
+        String recommendation = identity == null ? "" : identity.xiaomiPlatform();
+        recommend(mediatekButton, "Mediatek", recommendation);
+        recommend(qualcommButton, "Qualcomm", recommendation);
+        if (pending != null && !setupActive() && !setupMode.isEmpty()) progress.view.setVisibility(android.view.View.VISIBLE);
+        boolean canResume = pending != null && !setupActive() && identity != null
+                && pending.mode().startsWith(manufacturer + "/")
+                && pending.matches(gateway, network.getNetworkHandle(), RouterLink.ssid(this, network));
+        resumeButton.setVisibility(canResume ? android.view.View.VISIBLE : android.view.View.GONE);
         String status = pageFailed ? "Не удалось загрузить панель роутера"
                 : identity == null || identity.firmware().isEmpty() ? "" : "MiWiFi " + identity.firmware();
         routerStatus.setText(status);
         routerStatus.setVisibility(status.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+    }
+
+    private void recommend(android.widget.Button button, String platform, String recommendation) {
+        boolean recommended = platform.equals(recommendation);
+        button.setText("Xiaomi AX3000t\n(" + platform + ")" + (recommended ? "\nРекомендуется" : ""));
+        button.setTextColor(recommended ? Ui.GREEN : Ui.INK);
     }
 
     private boolean currentRouterPage(String url, int page) {
@@ -237,6 +273,8 @@ public final class RouterActivity extends Activity {
                 }
                 identity = found;
                 renderRouterHeader();
+                if (!setupActive() && setupMode.isEmpty())
+                    progress.show(SetupProgress.Stage.PANEL, "Панель отвечает. Выбери настройку роутера.");
                 setResult(RESULT_OK, new Intent().putExtra("routerName", found.name())
                         .putExtra("routerManufacturer", found.manufacturer())
                         .putExtra("gateway", gateway).putExtra("network", network.getNetworkHandle()));
@@ -268,10 +306,12 @@ public final class RouterActivity extends Activity {
                 && gateway.equals(url.getHost()) && url.getUserInfo() == null;
     }
 
-    private void addAction(LinearLayout row, String label, Runnable action) {
+    private android.widget.Button addAction(LinearLayout row, String label, Runnable action) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
         if (row.getChildCount() != 0) params.setMarginStart(Ui.dp(this, 5));
-        row.addView(Ui.button(this, label, false, action), params);
+        android.widget.Button button = Ui.button(this, label, false, action);
+        row.addView(button, params);
+        return button;
     }
 
     private boolean xiaomiRunning;
@@ -281,73 +321,194 @@ public final class RouterActivity extends Activity {
     private String xiaomiSsid;
     private int xiaomiReconnectAttempts;
     private int xiaomiAttempts;
+    private int xiaomiSession;
     private String xiaomiOrigin;
     private String xiaomiPassword;
 
-    @SuppressWarnings("deprecation")
-    private void promptXiaomi(String platform) {
-        journal.event("app", "xiaomi-button");
-        if (xiaomiRunning) {
-            xiaomiRunning = false;
-            xiaomiWaiting = false;
-            applyingTenda = false;
-            return;
-        }
-        if (tendaPassword != null || savingWifi || routerLost) return;
-        Uri url = Uri.parse(browser.getUrl() == null ? "" : browser.getUrl());
-        if (!allowed(url)) return;
-        xiaomiOrigin = url.getScheme() + "://" + url.getEncodedAuthority();
+    private interface SetupStart {
+        void run(String password, SetupProfiles.Profile chosen);
+    }
+
+    private boolean setupActive() { return xiaomiRunning || tendaPassword != null || savingWifi; }
+
+    private String browserOrigin() {
+        String url = browser.getUrl();
+        if (url == null) return "";
+        Uri uri = Uri.parse(url);
+        return allowed(uri) ? uri.getScheme() + "://" + uri.getEncodedAuthority() : "";
+    }
+
+    private void credentials(String title, String manufacturer, SetupProfiles.Profile resumeProfile,
+                             SetupStart start) {
         android.widget.EditText password = new android.widget.EditText(this);
         password.setSingleLine(true);
+        password.setHint("Пароль Wi-Fi и администратора");
         password.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         password.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         password.setSaveEnabled(false);
         LinearLayout content = Ui.column(this);
         Ui.pad(content, 20, 8);
+        java.util.List<SetupProfiles.Profile> options = new java.util.ArrayList<>();
+        options.add(SetupProfiles.DEFAULT);
+        for (SetupProfiles.Profile option : SetupProfiles.read(this)) {
+            if (!option.id().startsWith("legacy-") || option.id().equals("legacy-" + manufacturer))
+                options.add(option);
+        }
+        android.widget.Spinner profiles = new android.widget.Spinner(this);
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (SetupProfiles.Profile option : options) names.add(option.title());
+        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, names);
+        profiles.setAdapter(adapter);
+        profiles.setContentDescription("Профиль установки");
+        if (resumeProfile == null && options.size() > 1) Ui.add(content, profiles, 0);
+        if (resumeProfile != null) Ui.add(content, Ui.text(this, resumeProfile.title(), 14, Ui.MUTED, false), 0);
         Ui.add(content, password, 8);
-        String lastPassword = getPreferences(MODE_PRIVATE).getString("xiaomi_password", "");
-        android.widget.Button reuse = Ui.button(this, "Вставить последний пароль", false, () -> {
-            password.setText(lastPassword);
-            password.setSelection(password.length());
-        });
-        reuse.setEnabled(!lastPassword.isEmpty());
-        Ui.add(content, reuse, 8);
-        Ui.add(content, Ui.button(this, "Сгенерировать пароль", false, () -> {
+        if (resumeProfile == null && options.size() > 1 || resumeProfile != null && resumeProfile.hasPassword())
+            Ui.add(content, Ui.button(this, "Вставить пароль профиля", false, () -> {
+                String secret = SetupProfiles.password(resumeProfile == null
+                        ? options.get(profiles.getSelectedItemPosition()) : resumeProfile);
+                if (secret.isEmpty()) password.setError("В профиле нет доступного пароля");
+                else password.setText(secret);
+            }), 8);
+        String previous = manufacturer.equals("Xiaomi") ? getPreferences(MODE_PRIVATE).getString("xiaomi_password", "")
+                : getSharedPreferences("tenda_setup", MODE_PRIVATE).getString("last_password", "");
+        if (!previous.isEmpty()) Ui.add(content, Ui.button(this, "Вставить пароль из прежней версии", false,
+                () -> password.setText(previous)), 8);
+        if (resumeProfile == null) Ui.add(content, Ui.button(this, "Сгенерировать пароль", false, () -> {
             java.security.SecureRandom random = new java.security.SecureRandom();
-            StringBuilder generated = new StringBuilder(8);
-            for (int i = 0; i < 4; i++) {
-                char digit = (char) ('0' + random.nextInt(10));
-                generated.append(digit).append(digit);
-            }
+            String alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+            StringBuilder generated = new StringBuilder(14);
+            for (int i = 0; i < 14; i++) generated.append(alphabet.charAt(random.nextInt(alphabet.length())));
             password.setText(generated);
-            password.setSelection(password.length());
         }), 8);
-        password.setText(getPreferences(MODE_PRIVATE).getString("xiaomi_password", ""));
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-                .setTitle("Xiaomi AX3000t (" + platform + ")")
-                .setMessage("Пароль Wi-Fi и администратора")
+                .setTitle(title)
                 .setView(content).setNegativeButton("Отмена", null)
-                .setPositiveButton("Начать", null).create();
+                .setPositiveButton(resumeProfile == null ? "Начать" : "Продолжить", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(-1).setOnClickListener(view -> {
             String value = password.getText().toString();
-            if (value.length() < 8 || value.length() > 63 || !value.matches("[ -~]+")) {
+            if (!SetupProfiles.validPassword(value)) {
                 password.setError("Введи 8–63 печатных символа ASCII");
                 return;
             }
-            xiaomiPassword = value;
-            getPreferences(MODE_PRIVATE).edit().putString("xiaomi_password", value).apply();
+            password.getText().clear();
             dialog.dismiss();
-            xiaomiRunning = true;
-            xiaomiPrepared = false;
-            xiaomiVerifyWan = false;
-            xiaomiAttempts = 0;
-            android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager)
-                    getApplicationContext().getSystemService(WIFI_SERVICE);
-            xiaomiSsid = wifi.getConnectionInfo().getSSID();
-            runXiaomi();
+            start.run(value, resumeProfile == null ? options.get(profiles.getSelectedItemPosition()) : resumeProfile);
         }));
         dialog.show();
+    }
+
+    private void beginSetup(String mode, SetupProfiles.Profile chosen) {
+        profile = chosen;
+        originalSsid = RouterLink.ssid(this, network);
+        setupStarted = System.currentTimeMillis();
+        setupMode = mode;
+        lastResult = null;
+        verifyButton.setVisibility(android.view.View.GONE);
+        wifiSaved = false;
+        xiaomiRetriedWan = false;
+        tendaRetriedWan = false;
+        if (!journal.isRecording()) {
+            journal.start();
+        }
+        journal.event("assistant", "setup-started");
+        ++resultCheck;
+        renderRouterHeader();
+    }
+
+    private void checkpoint() {
+        String ssid = xiaomiRunning ? xiaomiSsid : tendaSsid;
+        int step = xiaomiRunning ? xiaomiStep : tendaStep;
+        SetupCheckpoint next = new SetupCheckpoint(setupMode, profile.id(), gateway, network.getNetworkHandle(),
+                originalSsid, ssid == null ? "" : ssid, step, wifiSaved,
+                xiaomiRunning ? xiaomiVerifyWan : tendaWanVerify, setupStarted);
+        if (!next.equals(pending) && next.write(this)) pending = next;
+    }
+
+    private void pauseSetup(String action) {
+        if (setupActive() && !setupMode.isEmpty()) checkpoint();
+        xiaomiRunning = false;
+        xiaomiPrepared = false;
+        xiaomiWaiting = false;
+        xiaomiPassword = null;
+        xiaomiSession++;
+        tendaPassword = null;
+        tendaPostCheck = false;
+        applyingTenda = false;
+        ++tendaSession;
+        tendaButton.setText("Tenda — настроить");
+        progress.show(SetupProgress.Stage.PANEL, action);
+        journal.event("assistant", "setup-paused");
+        renderRouterHeader();
+    }
+
+    private void resumeSetup() {
+        SetupCheckpoint saved = pending;
+        String manufacturer = identity == null ? "" : identity.manufacturer();
+        if (saved == null || setupActive() || !saved.mode().startsWith(manufacturer + "/")
+                || !saved.matches(gateway, network.getNetworkHandle(), RouterLink.ssid(this, network))) return;
+        SetupProfiles.Profile chosen = SetupProfiles.find(this, saved.profileId());
+        if (!saved.profileId().isEmpty() && chosen.id().isEmpty()) {
+            progress.show(SetupProgress.Stage.PANEL, "Профиль удалён. Запусти настройку с актуальным профилем.");
+            return;
+        }
+        credentials("Продолжение настройки " + manufacturer, manufacturer, chosen, (value, selected) -> {
+            if (routerLost || !saved.matches(gateway, network.getNetworkHandle(), RouterLink.ssid(this, network))) return;
+            beginSetup(saved.mode(), selected);
+            originalSsid = saved.originalSsid();
+            setupStarted = saved.startedAt();
+            wifiSaved = saved.wifiSaved();
+            if (manufacturer.equals("Xiaomi")) {
+                xiaomiStep = saved.step();
+                xiaomiSsid = saved.targetSsid();
+                startXiaomi(value, saved.verifyWan());
+            } else {
+                tendaSsid = saved.targetSsid();
+                tendaPassword = value;
+                tendaStep = saved.step();
+                directApply = saved.mode().equals("Tenda/rx");
+                tendaWanVerify = saved.verifyWan();
+                tendaAttempt = 0;
+                tendaButton.setText("Остановить помощник");
+                int session = ++tendaSession;
+                if (tendaWanVerify || tendaStep == 10 && !saved.mode().equals("Tenda/merge")
+                        || tendaStep == 14 || tendaStep == 27) startTendaPostCheck(session);
+                else recoverTendaStep(session, 0);
+            }
+        });
+    }
+
+    private void promptXiaomi(String platform) {
+        journal.event("app", "xiaomi-button");
+        if (xiaomiRunning) { pauseSetup("Настройка приостановлена. Нажми «Продолжить настройку»."); return; }
+        if (setupActive() || routerLost || browserOrigin().isEmpty() || pageFailed) {
+            if (pageFailed) progress.show(SetupProgress.Stage.PANEL, "Обнови страницу роутера.");
+            return;
+        }
+        credentials("Xiaomi AX3000t (" + platform + ")", "Xiaomi", null, (value, chosen) -> {
+            if (setupActive() || routerLost || browserOrigin().isEmpty()) return;
+            beginSetup("Xiaomi/" + platform, chosen);
+            xiaomiStep = 0;
+            xiaomiSsid = originalSsid;
+            startXiaomi(value, false);
+        });
+    }
+
+    private void startXiaomi(String password, boolean verifyWan) {
+        xiaomiOrigin = browserOrigin();
+        if (xiaomiOrigin.isEmpty()) return;
+        xiaomiPassword = password;
+        xiaomiSession++;
+        xiaomiRunning = true;
+        xiaomiPrepared = false;
+        xiaomiWaiting = false;
+        xiaomiVerifyWan = verifyWan;
+        xiaomiAttempts = 0;
+        checkpoint();
+        renderRouterHeader();
+        runXiaomi();
     }
 
     private void runXiaomi() {
@@ -355,86 +516,101 @@ public final class RouterActivity extends Activity {
                 || (xiaomiWaiting && xiaomiVerifyWan)) return;
         if (++xiaomiAttempts > 90) {
             journal.event("xiaomi", "step-timeout");
-            xiaomiRunning = false;
-            applyingTenda = false;
-            xiaomiWaiting = false;
-            String message = xiaomiVerifyWan
-                    ? "Не удалось подтвердить закрепление WAN-порта 1. Сохрани снимок шага."
-                    : "Не удалось завершить шаг Xiaomi. Сохрани снимок шага.";
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            pauseSetup(xiaomiVerifyWan ? "Открой настройки WAN, чтобы повторить проверку порта."
+                    : "Открой приветствие Xiaomi или страницу входа.");
             return;
         }
         applyingTenda = xiaomiPrepared;
-        if (xiaomiPrepared && !xiaomiWaiting) waitForXiaomiWifi();
-        evaluateRouterScript(XiaomiSetup.script(xiaomiOrigin, xiaomiPassword,
-                xiaomiPrepared ? "apply" : xiaomiVerifyWan ? "verify" : "auto"), result -> {
-            if (!xiaomiRunning || isFinishing() || isDestroyed()) return;
+        int session = xiaomiSession;
+        String action = xiaomiPrepared ? "apply" : xiaomiVerifyWan ? "verify"
+                : xiaomiStep < 3 ? (profile.fixedWan() ? "auto" : "setup-only") : profile.fixedWan() ? "post" : "no-wan";
+        evaluateRouterScript(XiaomiSetup.script(xiaomiOrigin, xiaomiPassword, action, profile.prefix()), result -> {
+            if (!xiaomiRunning || session != xiaomiSession || isFinishing() || isDestroyed()) return;
             journal.event("xiaomi", result != null && result.startsWith("\"ssid:") ? "wifi-form-ready" : String.valueOf(result));
             if (result != null && result.startsWith("\"ssid:")) {
                 try {
                     String ssid = ((String) new JSONTokener(result).nextValue()).substring(5);
+                    boolean alreadySaved = wifiSaved && ssid.equals(xiaomiSsid);
                     xiaomiSsid = ssid;
-                    tendaPassword = xiaomiPassword;
                     xiaomiPrepared = true;
-                    if (offerWifiSave(ssid)) return;
-                    tendaPassword = null;
+                    if (!alreadySaved && offerWifiSave(ssid, xiaomiPassword)) return;
                 } catch (org.json.JSONException error) {
-                    xiaomiRunning = false;
+                    pauseSetup("Открой страницу настроек Wi-Fi Xiaomi.");
                     return;
                 }
             }
+            if ("\"offline\"".equals(result) || "\"dhcp\"".equals(result) || "\"wifi-validating\"".equals(result))
+                progress.show(SetupProgress.Stage.WIFI, "Заполняем настройки Wi-Fi с режимом DHCP.");
             if ("\"applied\"".equals(result)) {
-                applyingTenda = true;
-                Toast.makeText(this, "Ожидаем подключения к настроенной сети. Затем настройка WAN продолжится автоматически.", Toast.LENGTH_LONG).show();
+                xiaomiStep = 3;
+                checkpoint();
+                waitForXiaomiWifi();
                 return;
             }
             if ("\"wan-ready\"".equals(result)) {
                 xiaomiVerifyWan = true;
+                xiaomiStep = 4;
+                checkpoint();
+                progress.show(SetupProgress.Stage.WAN, "Закрепляем порт 1. Роутер может перезапуститься.");
                 Network savingNetwork = network;
                 evaluateRouterScript(XiaomiSetup.script(xiaomiOrigin, xiaomiPassword, "save"), saved -> {
-                    if (!xiaomiRunning || isFinishing() || isDestroyed()) return;
+                    if (!xiaomiRunning || session != xiaomiSession || isFinishing() || isDestroyed()) return;
                     journal.event("xiaomi", String.valueOf(saved));
                     if ("\"wan-not-saved\"".equals(saved)) {
                         xiaomiVerifyWan = false;
-                        browser.postDelayed(this::runXiaomi, 1500);
+                        xiaomiStep = 3;
+                        checkpoint();
+                        scheduleXiaomi(this::runXiaomi, 1500);
                         return;
                     }
                     xiaomiAttempts = 0;
-                    browser.postDelayed(() -> {
+                    scheduleXiaomi(() -> {
                         if (savingNetwork.equals(network)) runXiaomi();
                     }, 12000);
                 });
                 return;
             }
             if ("\"wan-confirmed\"".equals(result)) {
-                xiaomiRunning = false;
-                Toast.makeText(this, "WAN-порт 1 закреплён. Можно подключить кабель от оптического терминала.", Toast.LENGTH_LONG).show();
+                completeSetup("WAN: закреплён порт 1.");
                 return;
             }
+            if ("\"panel-confirmed\"".equals(result)) { completeSetup("WAN: профиль оставляет текущие настройки."); return; }
+            if (xiaomiVerifyWan && !xiaomiRetriedWan && xiaomiAttempts >= 10 && "\"wan-mismatch\"".equals(result)) {
+                xiaomiRetriedWan = true;
+                xiaomiVerifyWan = false;
+                xiaomiStep = 3;
+                checkpoint();
+            }
+            if ("\"wan-mode-menu\"".equals(result) || "\"wan-direct\"".equals(result) || "\"internet\"".equals(result))
+                progress.show(SetupProgress.Stage.WAN, "Открываем настройки WAN.");
             if (xiaomiVerifyWan && xiaomiAttempts % 5 == 0
                     && (result == null || "\"unknown\"".equals(result)
                     || "\"wan-restarting\"".equals(result) || "\"wan-mismatch\"".equals(result))) {
                 browser.reload();
             }
-            browser.postDelayed(this::runXiaomi, 1500);
+            scheduleXiaomi(this::runXiaomi, 1500);
         });
     }
 
-    private void waitForXiaomiWifi() {
-        xiaomiWaiting = true;
-        xiaomiReconnectAttempts = 0;
-        browser.postDelayed(this::resumeXiaomiAfterReconnect, 2000);
+    private void scheduleXiaomi(Runnable step, long delay) {
+        int session = xiaomiSession;
+        browser.postDelayed(() -> { if (session == xiaomiSession && xiaomiRunning) step.run(); }, delay);
     }
 
-    @SuppressWarnings("deprecation")
+    private void waitForXiaomiWifi() {
+        if (xiaomiWaiting) return;
+        xiaomiWaiting = true;
+        xiaomiReconnectAttempts = 0;
+        progress.show(SetupProgress.Stage.RECONNECT, wifiSaved ? "Ждём переподключения к сохранённой сети."
+                : "Подключись к настроенной сети Wi-Fi.");
+        scheduleXiaomi(this::resumeXiaomiAfterReconnect, 2000);
+    }
+
     private void resumeXiaomiAfterReconnect() {
         if (!xiaomiWaiting || !xiaomiRunning || isFinishing() || isDestroyed()) return;
         if (++xiaomiReconnectAttempts > 180) {
             journal.event("xiaomi", "reconnect-timeout");
-            xiaomiWaiting = false;
-            xiaomiRunning = false;
-            applyingTenda = false;
-            Toast.makeText(this, "Не удалось дождаться сети Xiaomi. Подключись и запусти помощник повторно.", Toast.LENGTH_LONG).show();
+            pauseSetup("Подключись к настроенному Wi-Fi и открой шлюз, чтобы продолжить.");
             return;
         }
         for (Network candidate : connectivity.getAllNetworks()) {
@@ -443,12 +619,8 @@ public final class RouterActivity extends Activity {
                     || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                     || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                     || !gateway.equals(RouterLink.from(connectivity.getLinkProperties(candidate)).gateway())) continue;
-            android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager)
-                    getApplicationContext().getSystemService(WIFI_SERVICE);
-            String ssid = wifi.getConnectionInfo().getSSID();
-            if (ssid != null && !ssid.equals("<unknown ssid>") && xiaomiSsid != null
-                    && !xiaomiSsid.equals("<unknown ssid>") && !ssid.equals(xiaomiSsid)
-                    && !ssid.equals("\"" + xiaomiSsid + "\"")) continue;
+            String ssid = RouterLink.ssid(this, candidate);
+            if (!ssid.isEmpty() && !xiaomiSsid.isEmpty() && !ssid.equals(xiaomiSsid)) continue;
             if (!connectivity.bindProcessToNetwork(candidate)) continue;
             journal.event("network", "reconnected");
             network = candidate;
@@ -456,13 +628,23 @@ public final class RouterActivity extends Activity {
             applyingTenda = false;
             xiaomiWaiting = false;
             xiaomiPrepared = false;
+            xiaomiStep = Math.max(xiaomiStep, 3);
             xiaomiAttempts = 0;
             browser.stopLoading();
             browser.loadUrl(xiaomiOrigin + "/");
-            browser.postDelayed(this::runXiaomi, 1500);
+            checkpoint();
+            scheduleXiaomi(this::runXiaomi, 1500);
             return;
         }
-        browser.postDelayed(this::resumeXiaomiAfterReconnect, 2000);
+        if (!routerLost && xiaomiReconnectAttempts >= 5 && network.equals(findWifi())) {
+            xiaomiPrepared = false;
+            xiaomiWaiting = false;
+            applyingTenda = false;
+            browser.reload();
+            scheduleXiaomi(this::runXiaomi, 1500);
+            return;
+        }
+        scheduleXiaomi(this::resumeXiaomiAfterReconnect, 2000);
     }
 
     private void promptTenda() {
@@ -509,70 +691,36 @@ public final class RouterActivity extends Activity {
             finishTenda("Помощник остановлен.");
             return;
         }
-        android.widget.EditText password = new android.widget.EditText(this);
-        password.setHint("Пароль Wi-Fi");
-        password.setSingleLine(true);
-        password.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        password.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
-        password.setSaveEnabled(false);
-        LinearLayout content = Ui.column(this);
-        Ui.pad(content, 20, 8);
-        Ui.add(content, Ui.text(this,
-                wan ? "Введи пароль роутера. Помощник выключит автосогласование WAN/LAN, если оно включено." : ax ? "Отключи WAN. Помощник заполнит пароль. Затем отметь использование пароля Wi-Fi для входа в роутер и нажми «Далее»." : merge ? "Подключись к защищённой сети 2,4 ГГц. Введи пароль Wi-Fi для входа в роутер." : "Подключись к заводской сети Tenda и отключи WAN. Оставь выбранный мастером «Динамический IP-адрес». Помощник заполнит пароль Wi-Fi и применит настройки. Заводская сеть после этого может исчезнуть.",
-                15, Ui.INK, false), 0);
-        Ui.add(content, password, 8);
-        android.content.SharedPreferences preferences = getSharedPreferences("tenda_setup", MODE_PRIVATE);
-        String lastPassword = preferences.getString("last_password", "");
-        android.widget.Button reuse = Ui.button(this, "Вставить последний пароль", false, () -> {
-            password.setText(lastPassword);
-            password.setSelection(password.length());
-        });
-        reuse.setEnabled(!lastPassword.isEmpty());
-        Ui.add(content, reuse, 8);
-        Ui.add(content, Ui.button(this, "Сгенерировать пароль", false, () -> {
-            java.security.SecureRandom random = new java.security.SecureRandom();
-            StringBuilder generated = new StringBuilder(8);
-            for (int i = 0; i < 4; i++) {
-                char digit = (char) ('0' + random.nextInt(10));
-                generated.append(digit).append(digit);
-            }
-            password.setText(generated);
-            password.setSelection(password.length());
-        }), 8);
-        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-                .setTitle(ax ? "Настройка Tenda AX12 Pro" : merge ? "Объединение диапазонов Tenda" : rx ? "Настройка Tenda RX2 Pro" : "Настройка Tenda TX2L Pro").setView(content)
-                .setNegativeButton("Отмена", null).setPositiveButton("Начать", null).create();
-        dialog.show();
-        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            String value = password.getText().toString();
-            if (value.length() < 8 || value.length() > 63 || !value.matches("[ -~]+")) {
-                password.setError("Введи 8–63 печатных символа ASCII");
-                return;
-            }
-            preferences.edit().putString("last_password", value).apply();
-            password.getText().clear();
-            dialog.dismiss();
+        String title = ax ? "Настройка Tenda AX12 Pro" : merge ? "Объединение диапазонов Tenda"
+                : rx ? "Настройка Tenda RX2 Pro" : "Настройка Tenda TX2L Pro";
+        credentials(title, "Tenda", null, (value, chosen) -> {
+            if (setupActive() || routerLost || browserOrigin().isEmpty()) return;
+            beginSetup("Tenda/" + (wan ? "wan" : ax ? "ax" : merge ? "merge" : rx ? "rx" : "tx"), chosen);
             tendaPassword = value;
             tendaAttempt = 0;
             tendaStep = wan ? (signedIn ? 31 : 30) : ax ? 20 : merge ? (signedIn ? 11 : 10) : 0;
             directApply = rx;
             axNextClicked = false;
             tendaSsid = null;
+            tendaPostCheck = false;
+            tendaWanVerify = false;
             tendaButton.setText("Остановить помощник");
+            checkpoint();
+            renderRouterHeader();
             runTenda(++tendaSession);
         });
     }
 
     private void runTenda(int session) {
         if (session != tendaSession || isFinishing() || isDestroyed() || tendaPassword == null) return;
-        if (tendaStep == 32 && tendaAttempt >= 8 && network.equals(findWifi())) {
+        if (tendaStep == 32 && tendaAttempt >= 8 && boundWifi()) {
             openWan(session);
             return;
         }
-        if (tendaAttempt++ >= 30 || !network.equals(findWifi())) {
+        if (tendaAttempt++ >= 30 || !boundWifi()) {
             journal.event("tenda", "timeout-or-network-lost");
-            finishTenda("Шаг не распознан. Продолжи вручную. Шаг: " + (tendaStep + 1) + ".");
+            finishTenda(tendaStep >= 30 ? "Открой настройки «Автосогласование WAN/LAN»."
+                    : "Проверь текущий экран мастера Tenda и нажми «Продолжить настройку».");
             return;
         }
         String url = browser.getUrl();
@@ -583,7 +731,10 @@ public final class RouterActivity extends Activity {
         Uri uri = Uri.parse(url);
         String origin = uri.getScheme() + "://" + uri.getEncodedAuthority();
         applyingTenda = tendaStep == 25 || tendaStep == 26 || tendaStep == 9 || (directApply && tendaStep == 7);
-        evaluateRouterScript(TendaSetup.script(tendaPassword, origin, axNextClicked && tendaStep == 31 ? 33 : tendaStep), result -> {
+        if (tendaStep >= 30) progress.show(SetupProgress.Stage.WAN, "Проверяем автосогласование WAN/LAN.");
+        else progress.show(SetupProgress.Stage.WIFI, "Выполняем настройки Tenda.");
+        int step = axNextClicked && tendaStep == 31 ? 33 : tendaStep;
+        evaluateRouterScript(TendaSetup.script(tendaPassword, origin, step, profile.prefix()), result -> {
             if (session != tendaSession || isFinishing() || isDestroyed()) return;
             applyingTenda = false;
             journal.event("tenda", "step-" + tendaStep + ": " + (result != null && result.startsWith("\"ssid:") ? "wifi-form-ready" : String.valueOf(result)));
@@ -596,13 +747,20 @@ public final class RouterActivity extends Activity {
                 return;
             }
             if ("\"wan-off\"".equals(result)) {
-                finishTenda("Автосогласование WAN/LAN выключено.");
+                completeSetup("WAN/LAN: автосогласование выключено.");
                 return;
+            }
+            if ("\"wan-still-on\"".equals(result) && tendaStep == 35 && !tendaRetriedWan && tendaAttempt >= 8) {
+                tendaRetriedWan = true;
+                tendaWanVerify = false;
+                tendaStep = 34;
+                tendaAttempt = 0;
+                checkpoint();
             }
             if ("\"ready-to-save\"".equals(result) && tendaStep == 8) {
                 tendaStep = 9;
                 tendaAttempt = 0;
-
+                checkpoint();
             }
             if ("\"ax-review\"".equals(result)) {
                 finishTenda("Пароль заполнен. Включи использование пароля Wi-Fi для учётной записи и нажми «Далее».");
@@ -618,6 +776,7 @@ public final class RouterActivity extends Activity {
                     tendaStep++;
                     tendaAttempt = 0;
                     tendaSsid = ssid;
+                    checkpoint();
                 } catch (org.json.JSONException ignored) {
                     finishTenda("Не удалось прочитать имя Wi-Fi.");
                     return;
@@ -632,46 +791,153 @@ public final class RouterActivity extends Activity {
                 tendaAttempt = 0;
                 if (directApply && tendaStep == 7) tendaStep = 9;
                 ++tendaStep;
+                if (tendaStep == 35) {
+                    tendaWanVerify = true;
+                    checkpoint();
+                    startTendaPostCheck(session);
+                    return;
+                }
+                checkpoint();
                 if (tendaStep == 26 && !routerLost) {
                     evaluateRouterScript(TendaSetup.script(tendaPassword, origin, 26), ignored ->
                             completeAx(session));
                     browser.postDelayed(() -> completeAx(session), 1500);
                     return;
                 }
-                if ((tendaStep == 10 || tendaStep == 26) && tendaSsid != null && offerWifiSave(tendaSsid)) return;
+                if ((tendaStep == 10 || tendaStep == 26) && tendaSsid != null
+                        && !wifiSaved && offerWifiSave(tendaSsid, tendaPassword)) return;
                 if (tendaStep == 10 || tendaStep == 14 || tendaStep == 26) {
-                    finishTenda("Настройки отправлены. После применения подключись к сети 2,4 ГГц.");
+                    startTendaPostCheck(session);
                     return;
                 }
             }
-            if (routerLost) finish();
+            if (routerLost) startTendaPostCheck(session);
             else browser.postDelayed(() -> runTenda(session), 500);
         });
     }
 
     private void openWan(int session) {
-        tendaStep = 34;
+        tendaStep = tendaWanVerify ? 35 : 34;
         tendaAttempt = 0;
-        browser.loadUrl("http://" + gateway + "/index.html#/advance/network/auto-detect");
+        checkpoint();
+        browser.loadUrl(browserOrigin() + "/index.html#/advance/network/auto-detect");
         browser.postDelayed(() -> runTenda(session), 700);
     }
 
     private void completeAx(int session) {
         if (session != tendaSession || tendaStep != 26 || isFinishing() || isDestroyed()) return;
         tendaStep = 27;
-        if (tendaSsid != null && offerWifiSave(tendaSsid)) return;
-        finishTenda("Настройки отправлены. Подключись к защищённой сети после перезапуска.");
+        checkpoint();
+        if (tendaSsid != null && !wifiSaved && offerWifiSave(tendaSsid, tendaPassword)) return;
+        startTendaPostCheck(session);
     }
 
-    private boolean offerWifiSave(String ssid) {
+    private boolean boundWifi() {
+        return !routerLost && RouterLink.isWifi(connectivity.getNetworkCapabilities(network))
+                && gateway.equals(RouterLink.from(connectivity.getLinkProperties(network)).gateway());
+    }
+
+    private void recoverTendaStep(int session, int attempt) {
+        if (session != tendaSession || isFinishing() || isDestroyed()) return;
+        if (attempt >= 8) { finishTenda("Открой мастер настройки или страницу входа Tenda."); return; }
+        evaluateRouterScript(TendaSetup.script("", browserOrigin(), -2), result -> {
+            if (session != tendaSession || isFinishing() || isDestroyed()) return;
+            boolean ax = setupMode.equals("Tenda/ax");
+            boolean merge = setupMode.equals("Tenda/merge");
+            boolean wan = setupMode.equals("Tenda/wan") || tendaStep >= 30;
+            if ("\"login\"".equals(result) || "\"settings\"".equals(result)) {
+                if (!merge && !wan) { startTendaPostCheck(session); return; }
+                tendaStep = "\"login\"".equals(result) ? (wan ? 30 : 10) : (wan ? 31 : 11);
+            } else if ("\"continue\"".equals(result)) tendaStep = ax ? 21 : 1;
+            else if ("\"complete\"".equals(result)) tendaStep = ax ? 26 : 9;
+            else if (result != null && result.matches("\"step:[0-9]+\"")) {
+                int found = Integer.parseInt(result.substring(6, result.length() - 1));
+                if (merge || wan || ax != (found >= 20)) {
+                    finishTenda("На странице открыт другой режим. Выбери подходящий мастер."); return;
+                }
+                tendaStep = found;
+            } else if (merge && "\"band-merged\"".equals(result)) {
+                startTendaPostCheck(session);
+                return;
+            } else if (merge && "\"band-separate\"".equals(result)) tendaStep = 12;
+            else { browser.postDelayed(() -> recoverTendaStep(session, attempt + 1), 750); return; }
+            checkpoint();
+            runTenda(session);
+        });
+    }
+
+    private void startTendaPostCheck(int session) {
+        if (session != tendaSession || tendaPostCheck) return;
+        tendaPostCheck = true;
+        tendaReconnectAttempts = 0;
+        progress.show(SetupProgress.Stage.RECONNECT, tendaWanVerify ? "Ждём ответа панели после настройки WAN."
+                : wifiSaved ? "Ждём переподключения к сохранённой сети." : "Подключись к настроенной сети Wi-Fi.");
+        browser.postDelayed(() -> verifyTenda(session, true), 3500);
+    }
+
+    private void verifyTenda(int session, boolean reload) {
+        if (session != tendaSession || isFinishing() || isDestroyed()) return;
+        if (++tendaReconnectAttempts > 70) {
+            finishTenda("Подключись к настроенному Wi-Fi и продолжи проверку.");
+            return;
+        }
+        if (!boundWifi()) {
+            Network candidate = RouterLink.activeWifi(this);
+            if (candidate == null || !gateway.equals(RouterLink.from(connectivity.getLinkProperties(candidate)).gateway())
+                    || !ssidMatches(candidate) || !connectivity.bindProcessToNetwork(candidate)) {
+                browser.postDelayed(() -> verifyTenda(session, true), 2000);
+                return;
+            }
+            network = candidate;
+            routerLost = false;
+            checkpoint();
+            reload = true;
+        }
+        if (reload || browserOrigin().isEmpty()) {
+            browser.loadUrl("http://" + gateway + "/");
+            browser.postDelayed(() -> verifyTenda(session, false), 2000);
+            return;
+        }
+        boolean checkBands = setupMode.equals("Tenda/merge");
+        boolean checkWan = tendaWanVerify || (setupMode.equals("Tenda/ax") && profile.fixedWan());
+        evaluateRouterScript(TendaSetup.script("", browserOrigin(), -2), result -> {
+            if (session != tendaSession || isDestroyed() || isFinishing()) return;
+            if (checkWan && ("\"login\"".equals(result) || "\"settings\"".equals(result))) {
+                tendaPostCheck = false;
+                tendaStep = "\"login\"".equals(result) ? 30 : 31;
+                tendaAttempt = 0;
+                checkpoint();
+                runTenda(session);
+            } else if (checkBands && ("\"login\"".equals(result) || "\"settings\"".equals(result))) {
+                int step = "\"login\"".equals(result) ? 10 : 11;
+                evaluateRouterScript(TendaSetup.script(tendaPassword, browserOrigin(), step), ignored ->
+                        browser.postDelayed(() -> verifyTenda(session, false), 900));
+            } else if (checkBands && "\"band-merged\"".equals(result)) {
+                completeSetup("Wi-Fi: объединение диапазонов подтверждено.\nWAN: вне выбранного сценария.");
+            } else if (!checkWan && !checkBands && ("\"login\"".equals(result) || "\"settings\"".equals(result))) {
+                completeSetup("WAN: вне выбранного сценария.");
+            } else browser.postDelayed(() -> verifyTenda(session, tendaReconnectAttempts % 5 == 0), 1500);
+        });
+    }
+
+    private boolean ssidMatches(Network candidate) {
+        String expected = tendaSsid != null && !tendaSsid.isEmpty() ? tendaSsid : originalSsid;
+        String current = RouterLink.ssid(this, candidate);
+        return current.isEmpty() || expected.isEmpty() || expected.equals(current);
+    }
+
+    private boolean offerWifiSave(String ssid, String password) {
         if (Build.VERSION.SDK_INT < 30 || ssid.isEmpty()) return false;
         try {
             android.net.wifi.WifiNetworkSuggestion suggestion =
                     new android.net.wifi.WifiNetworkSuggestion.Builder().setSsid(ssid)
-                            .setWpa2Passphrase(tendaPassword).build();
+                            .setWpa2Passphrase(password).build();
             java.util.ArrayList<android.net.wifi.WifiNetworkSuggestion> networks = new java.util.ArrayList<>();
             networks.add(suggestion);
             savingWifi = true;
+            if (xiaomiRunning) xiaomiStep = 1;
+            checkpoint();
+            progress.show(SetupProgress.Stage.ANDROID, "Подтверди сохранение Wi-Fi в окне Android.");
             startActivityForResult(new Intent(android.provider.Settings.ACTION_WIFI_ADD_NETWORKS)
                     .putParcelableArrayListExtra(android.provider.Settings.EXTRA_WIFI_NETWORK_LIST, networks), SAVE_WIFI);
             return true;
@@ -682,10 +948,49 @@ public final class RouterActivity extends Activity {
     }
 
     private void finishTenda(String message) {
-        tendaSession++;
+        pauseSetup(message);
+    }
+
+    private void completeSetup(String wan) {
+        String expected = xiaomiRunning ? xiaomiSsid : tendaSsid;
+        boolean joined = expected != null && !expected.isEmpty() && expected.equals(RouterLink.ssid(this, network));
+        String wifi = "Wi-Fi: " + (wifiSaved ? "сеть сохранена в Android" : "сохранение в Android не подтверждено")
+                + (joined ? ", подключение подтверждено." : ".");
+        lastResult = "Панель роутера отвечает.\n" + wifi + "\n" + wan;
+        journal.event("assistant", "setup-verified");
+        SetupCheckpoint.clear(this);
+        pending = null;
+        xiaomiRunning = false;
+        xiaomiWaiting = false;
+        xiaomiPrepared = false;
+        xiaomiPassword = null;
         tendaPassword = null;
+        applyingTenda = false;
+        tendaPostCheck = false;
+        tendaSession++;
         tendaButton.setText("Tenda — настроить");
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        renderRouterHeader();
+        checkResultInternet();
+    }
+
+    private void checkResultInternet() {
+        if (lastResult == null || !boundWifi()) return;
+        String summary = lastResult;
+        verifyButton.setVisibility(android.view.View.VISIBLE);
+        verifyButton.setEnabled(false);
+        progress.show(SetupProgress.Stage.VERIFY, summary);
+        int check = ++resultCheck;
+        Network verified = network;
+        new Thread(() -> {
+            String internet = MonitorService.routerInternet(verified);
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed() && check == resultCheck) {
+                    verifyButton.setEnabled(true);
+                    progress.show(SetupProgress.Stage.DONE, summary + "\nИнтернет: "
+                            + (boundWifi() && verified.equals(network) ? internet : "Wi-Fi сменился во время проверки."));
+                }
+            });
+        }, "router-result").start();
     }
 
     private void evaluateRouterScript(String script, android.webkit.ValueCallback<String> callback) {
@@ -694,34 +999,62 @@ public final class RouterActivity extends Activity {
         browser.evaluateJavascript(journal.isRecording() ? recorded : script, callback);
     }
 
-    private void toggleJournal() {
-        if (journal.isRecording()) {
-            journal.stop();
-            journalButton.setText("Записать действия настройки");
-            exportJournal();
-            return;
-        }
-        new android.app.AlertDialog.Builder(this).setTitle("Журнал настройки")
-                .setItems(new String[]{"Начать новую запись", "Сохранить журнал"}, (dialog, which) -> {
-                    if (which == 1) { exportJournal(); return; }
-                    journal.start();
-                    journalButton.setText("Остановить и сохранить запись");
-                    String url = browser.getUrl();
-                    if (url != null && allowed(Uri.parse(url))) browser.evaluateJavascript(journal.script(), null);
-                }).show();
+    private void showSupport() {
+        String journalAction = journal.isRecording() ? "Остановить и сохранить запись" : "Записать действия настройки";
+        new android.app.AlertDialog.Builder(this).setTitle("Диагностика роутера")
+                .setItems(new String[]{"Пакет диагностики", "Снимок шага", journalAction, "Сохранить журнал"},
+                        (dialog, which) -> {
+                            switch (which) {
+                                case 0 -> exportSupport();
+                                case 1 -> takeCapture();
+                                case 2 -> {
+                                    if (journal.isRecording()) { journal.stop(); exportJournal(); }
+                                    else {
+                                        journal.start();
+                                        if (!browserOrigin().isEmpty()) browser.evaluateJavascript(journal.script(), null);
+                                    }
+                                }
+                                case 3 -> exportJournal();
+                            }
+                        }).show();
     }
 
     private void exportJournal() {
         try {
             journalExport = journal.export();
-            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-                    .putExtra(Intent.EXTRA_TITLE, "router-actions-" +
-                            LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".json"),
-                    SAVE_JOURNAL);
+            saveJournalDocument("router-actions");
         } catch (java.io.IOException | org.json.JSONException error) {
             Toast.makeText(this, "Журнал ещё не записан или недоступен", Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void exportSupport() {
+        if (routerLost || browserOrigin().isEmpty() || pageFailed) { packSupport(null); return; }
+        browser.evaluateJavascript(CAPTURE, this::packSupport);
+    }
+
+    private void packSupport(String result) {
+        if (isFinishing() || isDestroyed()) return;
+        try {
+            JSONObject support = new JSONObject().put("format", 1).put("setup", setupMode)
+                    .put("manufacturer", identity == null ? "" : identity.manufacturer())
+                    .put("step", xiaomiRunning || setupMode.startsWith("Xiaomi/") ? xiaomiStep : tendaStep);
+            try { support.put("journal", new JSONObject(journal.export())); }
+            catch (java.io.IOException ignored) { support.put("journal", new JSONObject()); }
+            if (result != null && new JSONTokener(result).nextValue() instanceof String details)
+                support.put("snapshot", RouterSupport.sanitize(new JSONObject(details)));
+            journalExport = support.toString(2);
+            saveJournalDocument("router-support");
+        } catch (org.json.JSONException error) {
+            Toast.makeText(this, "Не удалось собрать пакет диагностики", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void saveJournalDocument(String name) {
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+                .putExtra(Intent.EXTRA_TITLE, name + "-" +
+                        LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".json"), SAVE_JOURNAL);
     }
 
     @Override protected void onPause() {
@@ -743,8 +1076,7 @@ public final class RouterActivity extends Activity {
                 if (!(json instanceof String)) throw new org.json.JSONException("Empty capture");
                 JSONObject content = new JSONObject((String) json);
                 content.put("capturedAt", java.time.OffsetDateTime.now().toString());
-                content.put("gateway", gateway);
-                capture = content.toString(2);
+                capture = RouterSupport.sanitize(content).toString(2);
                 String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
                 startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE)
@@ -767,17 +1099,29 @@ public final class RouterActivity extends Activity {
                     && (codes.get(0) == android.provider.Settings.ADD_WIFI_RESULT_SUCCESS
                     || codes.get(0) == android.provider.Settings.ADD_WIFI_RESULT_ALREADY_EXISTS);
             if (xiaomiRunning && xiaomiPrepared) {
-                tendaPassword = null;
-                if (saved) runXiaomi();
+                wifiSaved = saved;
+                if (saved) {
+                    xiaomiStep = 2;
+                    checkpoint();
+                    if (routerLost) waitForXiaomiWifi();
+                    else runXiaomi();
+                }
                 else {
-                    xiaomiRunning = false;
-                    Toast.makeText(this, "Сохранение сети отменено. Настройка остановлена.", Toast.LENGTH_LONG).show();
+                    pauseSetup("Подтверди сохранение сети в Android, чтобы продолжить настройку.");
                 }
                 return;
             }
-            finishTenda(saved ? "Сеть сохранена в Android. Подключись после перезапуска Wi-Fi."
-                    : "Android не подтвердил сохранение. Подключись к сети вручную.");
-            if (routerLost) finish();
+            if (tendaPassword != null) {
+                wifiSaved = saved;
+                checkpoint();
+                startTendaPostCheck(tendaSession);
+            } else if (pending != null && saved && !pending.targetSsid().isEmpty()) {
+                SetupCheckpoint previous = pending;
+                pending = new SetupCheckpoint(previous.mode(), previous.profileId(), previous.gateway(),
+                        previous.networkHandle(), previous.originalSsid(), previous.targetSsid(), previous.step(),
+                        true, previous.verifyWan(), previous.startedAt());
+                pending.write(this);
+            }
             return;
         }
         if (request == SAVE_JOURNAL) {
@@ -817,6 +1161,7 @@ public final class RouterActivity extends Activity {
 
     @Override protected void onDestroy() {
         tendaPassword = null;
+        xiaomiPassword = null;
         if (callback != null) connectivity.unregisterNetworkCallback(callback);
         if (browser != null) {
             browser.stopLoading();

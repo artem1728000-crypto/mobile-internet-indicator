@@ -63,4 +63,13 @@ record RouterIdentity(String manufacturer, String model, String firmware) {
     String name() {
         return model.isEmpty() ? manufacturer : manufacturer + " " + model;
     }
+
+    String xiaomiPlatform() {
+        if (!manufacturer.equals("Xiaomi") || !model.equalsIgnoreCase("AX3000T")) return "";
+        return switch (firmware) {
+            case "1.0.90" -> "Mediatek";
+            case "2.0.28" -> "Qualcomm";
+            default -> "";
+        };
+    }
 }

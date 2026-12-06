@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "scripts": { "test": "node --test router-replay.cjs" },
+  "dependencies": { "jsdom": "26.1.0" }
+}

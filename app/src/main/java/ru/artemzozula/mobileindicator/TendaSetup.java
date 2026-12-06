@@ -6,6 +6,10 @@ final class TendaSetup {
     private TendaSetup() {}
 
     static String script(String password, String origin, int step) {
+        return script(password, origin, step, "");
+    }
+
+    static String script(String password, String origin, int step, String prefix) {
         return String.format(java.util.Locale.ROOT, """
             (() => {
                 if (location.origin !== %s) return 'wait';
@@ -20,7 +24,32 @@ final class TendaSetup {
                     return 'advance';
                 };
                 const step = %d;
+                const prefix = %s;
+                const rename = field => {
+                    const suffix = field.value.match(/^@?Tenda_([a-f0-9]{4,8})$/i);
+                    if (!prefix || !suffix) return;
+                    field.value = prefix + '_' + suffix[1];
+                    field.dispatchEvent(new Event('input', {bubbles: true}));
+                    field.dispatchEvent(new Event('change', {bubbles: true}));
+                };
                 switch (step) {
+                    case -2: {
+                        if (visible(byId('complete'))) return 'complete';
+                        if (visible(byId('pwd')) && visible(byId('login'))) return 'login';
+                        if (visible(byId('start')) && /^начать$/i.test(byId('start').textContent.trim())) return 'step:20';
+                        if (visible(byId('start')) && /^старт$/i.test(byId('start').textContent.trim())) return 'step:0';
+                        if (visible(byId('continue'))) return 'continue';
+                        if (visible(byId('extend-page-skip'))) return 'step:22';
+                        if (visible(byId('wanset-page-next'))) return 'step:2';
+                        if (visible(byId('go-wifi'))) return 'step:3';
+                        if (visible(byId('skip-btn1'))) return 'step:4';
+                        if (visible(byId('wifiset-page-next')) && visible(byId('ssid-val'))) return 'step:5';
+                        if (visible(byId('ssid-val')) && visible(byId('pwd-val'))) return 'step:23';
+                        if (visible(byId('wifiSSID-val')) && byId('double-val-check')?.type === 'checkbox')
+                            return byId('double-val-check').checked ? 'band-merged' : 'band-separate';
+                        if (document.querySelector('.sub-nav__title, #goPc-btn0')) return 'settings';
+                        return 'wait';
+                    }
                     case -1: {
                         if (visible(byId('pwd')) && visible(byId('login'))
                                 && /^вход$/i.test(byId('login').textContent.trim())) return 'login';
@@ -58,8 +87,11 @@ final class TendaSetup {
                         const ssid = byId('ssid-val'), field = byId('pwd-val');
                         if (!visible(byId('wifiset-page-next')) || !visible(ssid) || !visible(field)
                                 || !(field instanceof HTMLInputElement)) return 'wait';
+                        rename(ssid);
+                        const value = %s;
+                        if (field.value === value) return 'advance';
                         if (field.value) return 'password';
-                        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, %s);
+                        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
                         field.dispatchEvent(new Event('input', {bubbles: true}));
                         field.dispatchEvent(new Event('change', {bubbles: true}));
                         return 'advance';
@@ -123,9 +155,13 @@ final class TendaSetup {
                     case 23: {
                         const ssid = byId('ssid-val'), field = byId('pwd-val');
                         if (!visible(ssid) || !visible(field) || !(field instanceof HTMLInputElement)
-                                || !/^@Tenda_[0-9a-f]{6}$/i.test(ssid.value)) return 'wait';
+                                || (!/^@Tenda_[0-9a-f]{6}$/i.test(ssid.value)
+                                    && !(prefix && ssid.value.startsWith(prefix + '_')))) return 'wait';
+                        rename(ssid);
+                        const value = %s;
+                        if (field.value === value) return 'ssid:' + ssid.value;
                         if (field.value) return 'password';
-                        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, %s);
+                        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
                         field.dispatchEvent(new Event('input', {bubbles: true}));
                         field.dispatchEvent(new Event('change', {bubbles: true}));
                         return 'ssid:' + ssid.value;
@@ -192,7 +228,7 @@ final class TendaSetup {
                         const icon = toggle.querySelector('.v-switch__icon');
                         if (!icon) return 'wait';
                         if (!icon.classList.contains('v-switch__icon--active')) return 'wan-off';
-                        if (step === 35) return 'wait';
+                        if (step === 35) return 'wan-still-on';
                         toggle.click();
                         return 'advance';
                     }
@@ -200,6 +236,7 @@ final class TendaSetup {
                         return 'wait';
                 }
             })()
-            """, JSONObject.quote(origin), step, JSONObject.quote(password), JSONObject.quote(password), JSONObject.quote(password), JSONObject.quote(password), JSONObject.quote(password));
+            """, JSONObject.quote(origin), step, JSONObject.quote(prefix), JSONObject.quote(password),
+                JSONObject.quote(password), JSONObject.quote(password), JSONObject.quote(password), JSONObject.quote(password));
     }
 }

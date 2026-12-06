@@ -6,11 +6,17 @@ final class XiaomiSetup {
     private XiaomiSetup() {}
 
     static String script(String origin, String password, String expected) {
+        return script(origin, password, expected, "");
+    }
+
+    static String script(String origin, String password, String expected, String prefix) {
         return String.format("""
                 (() => {
                   if (location.origin !== %s) return 'unknown';
                   const password = %s;
                   const expected = %s;
+                  const prefix = %s;
+                  const initial = expected === 'auto' || expected === 'setup-only';
                   const visible = e => e.getClientRects().length
                       && getComputedStyle(e).visibility === 'visible'
                       && !e.closest('[hidden],[aria-hidden="true"]') && !e.disabled;
@@ -41,18 +47,18 @@ final class XiaomiSetup {
 
                   const start = find('a.button', '马上体验');
                   const agreement = find('input[name=protocal][type=checkbox]');
-                  if (expected === 'auto' && start && agreement) {
+                  if (initial && start && agreement) {
                     if (!agreement.checked) agreement.click();
                     return click('welcome', start);
                   }
                   const offline = find('a', '不插网线，继续配置');
-                  if (expected === 'auto' && offline && find('h4', '未检测到入户网线')) return click('offline', offline);
+                  if (initial && offline && find('h4', '未检测到入户网线')) return click('offline', offline);
                   const dhcp = [...document.querySelectorAll('li,button,a,[role=button]')]
                       .find(e => visible(e) && /^(自动获取IP|DHCP)(\\s*[(（].*[)）])?$/i.test(
                           e.textContent.trim().replace(/\\s+/g, ' ')))
                       || [...document.querySelectorAll('li')].find(e => visible(e)
                           && e.textContent.replace(/\\s+/g, '').includes('自动获取IP'));
-                  if (expected === 'auto' && dhcp
+                  if (initial && dhcp
                       && (find('h3', '选择配置类型') || /PPPoE/i.test(document.body.textContent))) {
                     return click('dhcp', dhcp.closest('li') || dhcp);
                   }
@@ -61,8 +67,14 @@ final class XiaomiSetup {
                   const ssid = find('input[name=name]');
                   const same = find('input[name=passwd][type=checkbox]');
                   const next = find('button[type=submit]', '下一步') || find('button', '下一步');
-                  if ((expected === 'auto' || expected === 'apply') && wifi && ssid && same && next
+                  if ((initial || expected === 'apply') && wifi && ssid && same && next
                       && find('h4', 'Wi-Fi设置')) {
+                    const suffix = ssid.value.match(/^Xiaomi_([A-F0-9]{4,8})$/i);
+                    if (prefix && suffix) {
+                      ssid.value = prefix + '_' + suffix[1];
+                      ssid.dispatchEvent(new Event('input', {bubbles: true}));
+                      ssid.dispatchEvent(new Event('change', {bubbles: true}));
+                    }
                     if (fill('wifi', wifi) === 'filled') return 'wifi-validating';
                     if (!same.checked) {
                       same.click();
@@ -84,6 +96,10 @@ final class XiaomiSetup {
                   }
 
                   const desktop = find('.gotoPCVersion', '前往电脑版');
+                  if (expected === 'no-wan' || expected === 'setup-only') {
+                    return desktop || find('.more', '更多高级功能') || find('a', '常用设置')
+                        || find('h3', 'WAN口选择') ? 'panel-confirmed' : 'unknown';
+                  }
                   if (desktop) return click('desktop', desktop);
                   const more = find('.more', '更多高级功能');
                   if (more) return click('more', more);
@@ -130,6 +146,6 @@ final class XiaomiSetup {
                   }
                   return 'unknown';
                 })()
-                """, JSONObject.quote(origin), JSONObject.quote(password), JSONObject.quote(expected));
+                """, JSONObject.quote(origin), JSONObject.quote(password), JSONObject.quote(expected), JSONObject.quote(prefix));
     }
 }

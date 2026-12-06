@@ -22,6 +22,8 @@
         </activity>
         <activity android:name=".RouterActivity" android:exported="false" android:process=":router"/>
         <activity android:name=".HistoryActivity" android:exported="false"/>
+        <activity android:name=".ProfileActivity" android:exported="false"/>
+        <activity android:name=".SetupDemoActivity" android:exported="false"/>
         <service android:name=".MonitorService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Continuous user-visible mobile connectivity status in the status bar"/>

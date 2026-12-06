@@ -24,7 +24,10 @@ import java.util.Date;
 public final class MainActivity extends Activity {
     private static final int OPEN_ROUTER = 1;
     private TextView transport, headline, detail, sojka, yandex;
-    private LinearLayout hero, wifiCard;
+    private LinearLayout hero, wifiCard, wifiDetails, routerPanel, diagnosticsPanel;
+    private TextView wifiHint;
+    private Button routerTab, diagnosticsTab;
+    private boolean diagnosticsSelected;
     private TextView wifiSignal, wifiFrequency, wifiChannel, wifiSpeed, wifiAddress;
     private Button wifiGateway;
     private Bundle identifiedRouter;
@@ -54,6 +57,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if (state != null) identifiedRouter = state.getBundle("identifiedRouter");
+        if (state != null) diagnosticsSelected = state.getBoolean("diagnostics");
         new java.io.File(getCacheDir(), "update.apk").delete();
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -62,10 +66,20 @@ public final class MainActivity extends Activity {
         }
         LinearLayout page = Ui.screen(this);
         Ui.add(page, Ui.text(this, "Мастер роутеров", 29, Ui.INK, true), 0);
+        LinearLayout tabs = new LinearLayout(this);
+        routerTab = Ui.button(this, "Роутер", false, () -> showSection(false));
+        diagnosticsTab = Ui.button(this, "Диагностика", false, () -> showSection(true));
+        addHalf(tabs, routerTab);
+        addHalf(tabs, diagnosticsTab);
+        Ui.add(page, tabs, 14);
+        routerPanel = Ui.column(this);
+        diagnosticsPanel = Ui.column(this);
+        Ui.add(page, routerPanel, 0);
+        Ui.add(page, diagnosticsPanel, 0);
         hero = Ui.column(this);
         hero.setGravity(Gravity.CENTER_HORIZONTAL);
         Ui.pad(hero, 18, 20);
-        Ui.add(page, hero, 19);
+        Ui.add(diagnosticsPanel, hero, 14);
         transport = Ui.text(this, "", 13, Ui.BLUE, true);
         transport.setGravity(Gravity.CENTER);
         Ui.add(hero, transport, 0);
@@ -81,38 +95,49 @@ public final class MainActivity extends Activity {
         LinearLayout readings = new LinearLayout(this);
         sojka = readingCard(readings, "Сойка", "Ответ HTTPS");
         yandex = readingCard(readings, "ya.ru", "Ответ HTTPS");
-        Ui.add(page, readings, 12);
+        Ui.add(diagnosticsPanel, readings, 12);
         wifiCard = Ui.column(this);
         Ui.pad(wifiCard, 16, 14);
         wifiCard.setBackground(Ui.shape(this, Ui.SURFACE, Ui.LINE, 18));
-        Ui.add(wifiCard, Ui.text(this, "Связь по Wi-Fi", 17, Ui.INK, true), 0);
+        Ui.add(wifiCard, Ui.text(this, "Настройка роутера", 19, Ui.INK, true), 0);
+        wifiHint = Ui.text(this, "", 14, Ui.MUTED, false);
+        Ui.add(wifiCard, wifiHint, 4);
+        wifiGateway = Ui.button(this, "Настроить роутер", true, this::openRouter);
+        wifiGateway.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        Ui.add(wifiCard, wifiGateway, 10);
+        wifiDetails = Ui.column(this);
+        wifiDetails.setVisibility(android.view.View.GONE);
         wifiSignal = wifiRow("Сигнал");
         wifiFrequency = wifiRow("Частота");
         wifiChannel = wifiRow("Канал");
         wifiSpeed = wifiRow("Скорость до точки доступа");
         wifiAddress = wifiRow("IP телефона");
-        wifiGateway = Ui.button(this, "Шлюз", false, this::openRouter);
-        wifiGateway.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        Ui.add(wifiCard, wifiGateway, 10);
-        wifiCard.setVisibility(android.view.View.GONE);
-        Ui.add(page, wifiCard, 12);
+        Ui.add(wifiCard, Ui.button(this, "Параметры Wi-Fi", false, () ->
+                wifiDetails.setVisibility(wifiDetails.getVisibility() == android.view.View.VISIBLE
+                        ? android.view.View.GONE : android.view.View.VISIBLE)), 8);
+        Ui.add(wifiCard, wifiDetails, 0);
+        Ui.add(routerPanel, wifiCard, 14);
+        Ui.add(routerPanel, Ui.button(this, "Профили установки", false,
+                () -> startActivity(new Intent(this, ProfileActivity.class))), 8);
+        Ui.add(routerPanel, Ui.button(this, "Демонстрация без роутера", false,
+                () -> startActivity(new Intent(this, SetupDemoActivity.class))), 8);
         check = Ui.button(this, "Проверить сейчас", true, () -> command(MonitorService.ACTION_REFRESH));
-        Ui.add(page, check, 14);
-        Ui.add(page, Ui.button(this, "Измерить задержку DNS", false, this::measureLatency), 8);
-        Ui.add(page, Ui.button(this, "История по дням  ›", false,
+        Ui.add(diagnosticsPanel, check, 14);
+        Ui.add(diagnosticsPanel, Ui.button(this, "Измерить задержку DNS", false, this::measureLatency), 8);
+        Ui.add(diagnosticsPanel, Ui.button(this, "История по дням  ›", false,
                 () -> startActivity(new Intent(this, HistoryActivity.class))), 8);
 
-        Ui.add(page, Ui.text(this, "Проверяемая сеть", 17, Ui.INK, true), 24);
+        Ui.add(diagnosticsPanel, Ui.text(this, "Проверяемая сеть", 17, Ui.INK, true), 24);
         LinearLayout modes = new LinearLayout(this);
         activeMode = Ui.button(this, "Активная сеть", false, () -> setMode(false));
         mobileMode = Ui.button(this, "Только SIM", false, () -> setMode(true));
         addHalf(modes, activeMode);
         addHalf(modes, mobileMode);
-        Ui.add(page, modes, 8);
-        Ui.add(page, Ui.text(this, "Для Wi-Fi и раздачи выбери активную сеть.", 13, Ui.MUTED, false), 8);
+        Ui.add(diagnosticsPanel, modes, 8);
+        Ui.add(diagnosticsPanel, Ui.text(this, "Для Wi-Fi и раздачи выбери активную сеть.", 13, Ui.MUTED, false), 8);
         monitor = Ui.button(this, "", false, this::toggle);
-        Ui.add(page, monitor, 16);
-        Ui.add(page, Ui.button(this, "Радиосеть", false, this::showRadio), 8);
+        Ui.add(diagnosticsPanel, monitor, 16);
+        Ui.add(diagnosticsPanel, Ui.button(this, "Радиосеть", false, this::showRadio), 8);
         updates = Ui.button(this, "Проверить обновления", false, () -> {
             if (availableRelease != null) showRelease(availableRelease);
             else checkRelease(true);
@@ -120,11 +145,18 @@ public final class MainActivity extends Activity {
         Ui.add(page, updates, 8);
         Ui.add(page, Ui.text(this, "Версия " + version, 12, Ui.MUTED, false), 12);
         showMode();
+        showSection(diagnosticsSelected);
+        updateWifi();
+    }
 
-        if (!getPreferences(MODE_PRIVATE).getBoolean("opened", false)) {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("opened", true).apply();
-            enable();
-        }
+    private void showSection(boolean diagnostics) {
+        diagnosticsSelected = diagnostics;
+        diagnosticsPanel.setVisibility(diagnostics ? android.view.View.VISIBLE : android.view.View.GONE);
+        routerPanel.setVisibility(diagnostics ? android.view.View.GONE : android.view.View.VISIBLE);
+        diagnosticsTab.setSelected(diagnostics);
+        routerTab.setSelected(!diagnostics);
+        diagnosticsTab.setTextColor(diagnostics ? Ui.BLUE : Ui.INK);
+        routerTab.setTextColor(diagnostics ? Ui.INK : Ui.BLUE);
     }
 
     private void showRadio() {
@@ -187,25 +219,23 @@ public final class MainActivity extends Activity {
         Ui.add(row, Ui.text(this, label, 12, Ui.MUTED, false), 0);
         TextView value = Ui.text(this, "—", 16, Ui.BLUE, true);
         Ui.add(row, value, 1);
-        Ui.add(wifiCard, row, 8);
+        Ui.add(wifiDetails, row, 8);
         return value;
     }
 
     private void updateWifi() {
-        android.net.Network network = MonitorService.routerNetwork;
-        WifiLink link = BootReceiver.enabled(this) && !BootReceiver.mobileOnly(this)
-                ? WifiLink.read(this, network) : null;
-        wifiCard.setVisibility(link == null ? android.view.View.GONE : android.view.View.VISIBLE);
-        if (link == null) return;
-        wifiSignal.setText(link.rssi() > -127 && link.rssi() < 0 ? link.rssi() + " дБм" : "—");
-        wifiFrequency.setText(link.frequency() > 0 ? link.frequency() + " МГц" : "—");
-        wifiChannel.setText(link.channel() > 0 ? Integer.toString(link.channel()) : "—");
-        wifiSpeed.setText(link.speed() > 0 ? link.speed() + " Мбит/с" : "—");
-        RouterLink router = MonitorService.routerLink;
-        wifiAddress.setText(router == null || router.address().isEmpty() ? "Получение IPv4…" : router.address());
-        boolean gatewayReady = router != null && !router.gateway().isEmpty();
-        wifiGateway.setEnabled(gatewayReady);
-        String name = "Шлюз";
+        android.net.ConnectivityManager manager = getSystemService(android.net.ConnectivityManager.class);
+        android.net.Network network = RouterLink.activeWifi(this);
+        WifiLink link = WifiLink.read(this, network);
+        wifiSignal.setText(link != null && link.rssi() > -127 && link.rssi() < 0 ? link.rssi() + " дБм" : "—");
+        wifiFrequency.setText(link != null && link.frequency() > 0 ? link.frequency() + " МГц" : "—");
+        wifiChannel.setText(link != null && link.channel() > 0 ? Integer.toString(link.channel()) : "—");
+        wifiSpeed.setText(link != null && link.speed() > 0 ? link.speed() + " Мбит/с" : "—");
+        RouterLink router = RouterLink.from(network == null ? null : manager.getLinkProperties(network));
+        wifiAddress.setText(router.address().isEmpty() ? "—" : router.address());
+        boolean gatewayReady = !router.gateway().isEmpty();
+        wifiGateway.setEnabled(network == null || gatewayReady);
+        String name = "Настроить роутер";
         String manufacturer = "";
         if (gatewayReady && network != null && identifiedRouter != null
                 && network.getNetworkHandle() == identifiedRouter.getLong("network")
@@ -217,13 +247,20 @@ public final class MainActivity extends Activity {
             Ui.setRouterLogo(wifiGateway, manufacturer);
             wifiManufacturer = manufacturer;
         }
-        wifiGateway.setText(gatewayReady ? name + " · " + router.gateway() + "  ›" : "Шлюз —");
+        wifiHint.setText(network == null ? "Подключись к Wi-Fi нужного роутера"
+                : gatewayReady ? "Шлюз " + router.gateway() : "Ждём IPv4-адрес и шлюз по DHCP");
+        wifiGateway.setText(gatewayReady ? name + "  ›"
+                : network == null ? "Открыть настройки Wi-Fi" : "Получаем адрес шлюза…");
     }
 
     private void openRouter() {
-        RouterLink router = MonitorService.routerLink;
-        android.net.Network network = MonitorService.routerNetwork;
-        if (router == null || router.gateway().isEmpty() || network == null || BootReceiver.mobileOnly(this)) return;
+        android.net.Network network = RouterLink.activeWifi(this);
+        if (network == null) {
+            startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+            return;
+        }
+        RouterLink router = RouterLink.from(getSystemService(android.net.ConnectivityManager.class).getLinkProperties(network));
+        if (router.gateway().isEmpty()) return;
         try {
             startActivityForResult(router.browserIntent(this, network), OPEN_ROUTER);
         } catch (android.content.ActivityNotFoundException error) {
@@ -243,6 +280,7 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putBundle("identifiedRouter", identifiedRouter);
+        state.putBoolean("diagnostics", diagnosticsSelected);
     }
 
     private TextView readingCard(LinearLayout row, String address, String protocol) {
