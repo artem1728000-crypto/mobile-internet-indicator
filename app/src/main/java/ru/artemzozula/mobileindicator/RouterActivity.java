@@ -72,6 +72,10 @@ public final class RouterActivity extends Activity {
     private Network network;
     private WebView browser;
     private String gateway;
+    private RouterIdentity identity;
+    private TextView routerTitle, routerStatus;
+    private int routerPage;
+    private boolean pageFailed;
     private String capture;
     private String tendaPassword;
     private int tendaAttempt;
@@ -132,8 +136,11 @@ public final class RouterActivity extends Activity {
         });
         LinearLayout header = Ui.column(this);
         Ui.pad(header, 12, 8);
-        TextView title = Ui.text(this, "Роутер · " + gateway, 18, Ui.INK, true);
-        Ui.add(header, title, 0);
+        routerTitle = Ui.text(this, "Роутер · " + gateway, 18, Ui.INK, true);
+        routerStatus = Ui.text(this, "", 12, Ui.MUTED, false);
+        routerStatus.setVisibility(android.view.View.GONE);
+        Ui.add(header, routerTitle, 0);
+        Ui.add(header, routerStatus, 2);
         LinearLayout actions = new LinearLayout(this);
         addAction(actions, "Назад", this::onBackPressed);
         addAction(actions, "Обновить", () -> browser.reload());
@@ -174,21 +181,67 @@ public final class RouterActivity extends Activity {
                         new java.io.ByteArrayInputStream(new byte[0]));
             }
 
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                routerPage++;
+                pageFailed = false;
+                renderRouterHeader();
+            }
+
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceError error) {
-                if (request.isForMainFrame()) title.setText("Роутер · ошибка загрузки");
+                if (!request.isForMainFrame()) return;
+                pageFailed = true;
+                renderRouterHeader();
             }
 
             @Override public void onPageFinished(WebView view, String url) {
-                if (allowed(Uri.parse(url)) && journal.isRecording()) {
-                    browser.evaluateJavascript(journal.script(), null);
-                }
-                if (allowed(Uri.parse(url))) title.setText("Роутер · " + gateway);
+                if (!allowed(Uri.parse(url)) || pageFailed) return;
+                if (journal.isRecording()) browser.evaluateJavascript(journal.script(), null);
+                detectRouter(url, routerPage, 0);
             }
         });
         page.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
         browser.loadUrl("http://" + gateway + "/");
+    }
+
+    private void renderRouterHeader() {
+        routerTitle.setText((identity == null ? "Роутер" : identity.name()) + " · " + gateway);
+        String status = pageFailed ? "Не удалось загрузить панель роутера"
+                : identity == null || identity.firmware().isEmpty() ? "" : "MiWiFi " + identity.firmware();
+        routerStatus.setText(status);
+        routerStatus.setVisibility(status.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+    }
+
+    private boolean currentRouterPage(String url, int page) {
+        if (isFinishing() || isDestroyed() || pageFailed || routerLost || page != routerPage) return false;
+        String currentUrl = browser.getUrl();
+        // A hash change can happen while the wizard is still rendering in the same document.
+        return currentUrl != null && Uri.parse(url).buildUpon().fragment(null).build()
+                .equals(Uri.parse(currentUrl).buildUpon().fragment(null).build());
+    }
+
+    private void detectRouter(String url, int page, int attempt) {
+        if (!currentRouterPage(url, page)) return;
+        browser.evaluateJavascript(RouterIdentity.script(gateway), result -> {
+            if (!currentRouterPage(url, page)) return;
+            RouterIdentity found = RouterIdentity.fromResult(result);
+            if (found != null) {
+                if (identity != null && identity.manufacturer().equals(found.manufacturer())) {
+                    found = new RouterIdentity(found.manufacturer(),
+                            found.model().isEmpty() ? identity.model() : found.model(),
+                            found.firmware().isEmpty() ? identity.firmware() : found.firmware());
+                }
+                identity = found;
+                renderRouterHeader();
+                setResult(RESULT_OK, new Intent().putExtra("routerName", found.name())
+                        .putExtra("gateway", gateway).putExtra("network", network.getNetworkHandle()));
+                if (found.manufacturer().equals("Tenda")
+                        || (!found.model().isEmpty() && !found.firmware().isEmpty())) return;
+            }
+            // Some firmware fills the panel after the main document finishes loading.
+            if (attempt < 2) browser.postDelayed(() -> detectRouter(url, page, attempt + 1), 650);
+        });
     }
 
     @SuppressWarnings("deprecation")

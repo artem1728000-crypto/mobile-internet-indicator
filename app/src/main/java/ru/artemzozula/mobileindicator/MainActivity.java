@@ -22,10 +22,12 @@ import java.text.DateFormat;
 import java.util.Date;
 
 public final class MainActivity extends Activity {
+    private static final int OPEN_ROUTER = 1;
     private TextView transport, headline, detail, sojka, yandex;
     private LinearLayout hero, wifiCard;
     private TextView wifiSignal, wifiFrequency, wifiChannel, wifiSpeed, wifiAddress;
     private Button wifiGateway;
+    private Bundle identifiedRouter;
     private final Runnable renderWifi = new Runnable() {
         @Override public void run() {
             updateWifi();
@@ -50,6 +52,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) identifiedRouter = state.getBundle("identifiedRouter");
         new java.io.File(getCacheDir(), "update.apk").delete();
         try {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -187,8 +190,9 @@ public final class MainActivity extends Activity {
     }
 
     private void updateWifi() {
+        android.net.Network network = MonitorService.routerNetwork;
         WifiLink link = BootReceiver.enabled(this) && !BootReceiver.mobileOnly(this)
-                ? WifiLink.read(this, MonitorService.routerNetwork) : null;
+                ? WifiLink.read(this, network) : null;
         wifiCard.setVisibility(link == null ? android.view.View.GONE : android.view.View.VISIBLE);
         if (link == null) return;
         wifiSignal.setText(link.rssi() > -127 && link.rssi() < 0 ? link.rssi() + " дБм" : "—");
@@ -199,18 +203,38 @@ public final class MainActivity extends Activity {
         wifiAddress.setText(router == null || router.address().isEmpty() ? "Получение IPv4…" : router.address());
         boolean gatewayReady = router != null && !router.gateway().isEmpty();
         wifiGateway.setEnabled(gatewayReady);
-        wifiGateway.setText(gatewayReady ? "Шлюз " + router.gateway() + "  ›" : "Шлюз —");
+        String name = "Шлюз";
+        if (gatewayReady && network != null && identifiedRouter != null
+                && network.getNetworkHandle() == identifiedRouter.getLong("network")
+                && router.gateway().equals(identifiedRouter.getString("gateway"))) {
+            name = identifiedRouter.getString("routerName", name);
+        }
+        wifiGateway.setText(gatewayReady ? name + " · " + router.gateway() + "  ›" : "Шлюз —");
     }
 
     private void openRouter() {
         RouterLink router = MonitorService.routerLink;
-        if (router == null || router.gateway().isEmpty() || MonitorService.routerNetwork == null || BootReceiver.mobileOnly(this)) return;
+        android.net.Network network = MonitorService.routerNetwork;
+        if (router == null || router.gateway().isEmpty() || network == null || BootReceiver.mobileOnly(this)) return;
         try {
-            startActivity(router.browserIntent(this, MonitorService.routerNetwork));
+            startActivityForResult(router.browserIntent(this, network), OPEN_ROUTER);
         } catch (android.content.ActivityNotFoundException error) {
             android.widget.Toast.makeText(this, "Не удалось открыть настройки роутера",
                     android.widget.Toast.LENGTH_LONG).show();
         }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == OPEN_ROUTER && result == RESULT_OK && data != null) {
+            identifiedRouter = data.getExtras();
+            updateWifi();
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBundle("identifiedRouter", identifiedRouter);
     }
 
     private TextView readingCard(LinearLayout row, String address, String protocol) {
