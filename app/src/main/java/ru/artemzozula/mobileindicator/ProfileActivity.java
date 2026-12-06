@@ -88,7 +88,7 @@ public final class ProfileActivity extends Activity {
                 String id = original.id().isEmpty() ? UUID.randomUUID().toString() : original.id();
                 SetupProfiles.Profile profile = new SetupProfiles.Profile(id, title, networkPrefix, wan.isChecked(),
                         remember.isChecked() ? original.iv() : "", remember.isChecked() ? original.secret() : "");
-                if (remember.isChecked() && !password.isEmpty()) profile = SetupProfiles.withPassword(profile, password);
+                if (remember.isChecked() && !password.isEmpty()) profile = SetupProfiles.withPassword(this, profile, password);
                 SetupProfiles.save(this, profile);
                 dialog.dismiss();
                 render();

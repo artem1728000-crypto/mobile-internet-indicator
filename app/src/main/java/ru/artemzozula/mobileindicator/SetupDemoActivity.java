@@ -78,4 +78,9 @@ public final class SetupDemoActivity extends Activity {
         main.removeCallbacks(advance);
         super.onPause();
     }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (frames != null && frame < frames.length()) main.postDelayed(advance, 3600);
+    }
 }

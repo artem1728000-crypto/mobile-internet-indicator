@@ -161,7 +161,10 @@ public final class RouterActivity extends Activity {
         Ui.add(header, routerStatus, 2);
         progress = new SetupProgress(this);
         Ui.add(header, progress.view, 6);
-        resumeButton = Ui.button(this, "Продолжить настройку", true, this::resumeSetup);
+        resumeButton = Ui.button(this, "Продолжить настройку", true, () -> {
+            if (setupActive() && !savingWifi) pauseSetup("Настройка приостановлена. Можно продолжить с этого шага.");
+            else if (!setupActive()) resumeSetup();
+        });
         resumeButton.setVisibility(android.view.View.GONE);
         Ui.add(header, resumeButton, 6);
         verifyButton = Ui.button(this, "Повторить проверку интернета", false, this::checkResultInternet);
@@ -179,7 +182,16 @@ public final class RouterActivity extends Activity {
         qualcommButton = addAction(xiaomiActions, "Xiaomi AX3000t\n(Qualcomm)", () -> promptXiaomi("Qualcomm"));
         Ui.add(header, xiaomiActions, 6);
 
-        Ui.add(page, header, 0);
+        android.widget.ScrollView headerScroll = new android.widget.ScrollView(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int maxHeight = getResources().getDisplayMetrics().heightPixels / 2;
+                int limit = MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED
+                        ? maxHeight : Math.min(maxHeight, MeasureSpec.getSize(heightSpec));
+                super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
+            }
+        };
+        headerScroll.addView(header);
+        Ui.add(page, headerScroll, 0);
 
         browser = new WebView(this);
         browser.setSaveEnabled(false);
@@ -210,8 +222,20 @@ public final class RouterActivity extends Activity {
             @Override public void onReceivedError(WebView view, WebResourceRequest request,
                     android.webkit.WebResourceError error) {
                 if (!request.isForMainFrame()) return;
+                reportPageFailure();
+            }
+
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                    WebResourceResponse response) {
+                if (request.isForMainFrame() && (response.getStatusCode() == 404 || response.getStatusCode() >= 500))
+                    reportPageFailure();
+            }
+
+            private void reportPageFailure() {
                 pageFailed = true;
                 renderRouterHeader();
+                if (!setupActive() && lastResult == null)
+                    progress.show(SetupProgress.Stage.PANEL, "Обнови страницу по Wi-Fi нужного роутера.");
             }
 
             @Override public void onPageFinished(WebView view, String url) {
@@ -228,18 +252,20 @@ public final class RouterActivity extends Activity {
 
     private void renderRouterHeader() {
         String manufacturer = identity == null ? "" : identity.manufacturer();
+        boolean active = setupActive();
         routerTitle.setText((identity == null ? "Роутер" : identity.name()) + " · " + gateway);
         Ui.setRouterLogo(routerTitle, manufacturer);
-        tendaButton.setVisibility("Xiaomi".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
-        xiaomiActions.setVisibility("Tenda".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
+        tendaButton.setVisibility(active || "Xiaomi".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
+        xiaomiActions.setVisibility(active || "Tenda".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
         String recommendation = identity == null ? "" : identity.xiaomiPlatform();
         recommend(mediatekButton, "Mediatek", recommendation);
         recommend(qualcommButton, "Qualcomm", recommendation);
-        if (pending != null && !setupActive() && !setupMode.isEmpty()) progress.view.setVisibility(android.view.View.VISIBLE);
-        boolean canResume = pending != null && !setupActive() && identity != null
+        boolean canResume = pending != null && !active && identity != null
                 && pending.mode().startsWith(manufacturer + "/")
                 && pending.matches(gateway, network.getNetworkHandle(), RouterLink.ssid(this, network));
-        resumeButton.setVisibility(canResume ? android.view.View.VISIBLE : android.view.View.GONE);
+        resumeButton.setText(active ? "Приостановить настройку" : "Продолжить настройку");
+        resumeButton.setEnabled(!savingWifi);
+        resumeButton.setVisibility(active || canResume ? android.view.View.VISIBLE : android.view.View.GONE);
         String status = pageFailed ? "Не удалось загрузить панель роутера"
                 : identity == null || identity.firmware().isEmpty() ? "" : "MiWiFi " + identity.firmware();
         routerStatus.setText(status);
@@ -283,6 +309,8 @@ public final class RouterActivity extends Activity {
             }
             // Some firmware fills the panel after the main document finishes loading.
             if (attempt < 2) browser.postDelayed(() -> detectRouter(url, page, attempt + 1), 650);
+            else if (identity == null && !setupActive() && setupMode.isEmpty())
+                progress.show(SetupProgress.Stage.PANEL, "Панель открыта. Выбери мастер для своего роутера.");
         });
     }
 
@@ -439,7 +467,7 @@ public final class RouterActivity extends Activity {
         applyingTenda = false;
         ++tendaSession;
         tendaButton.setText("Tenda — настроить");
-        progress.show(SetupProgress.Stage.PANEL, action);
+        progress.show(progress.current(), action);
         journal.event("assistant", "setup-paused");
         renderRouterHeader();
     }
@@ -620,6 +648,7 @@ public final class RouterActivity extends Activity {
                     || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                     || !gateway.equals(RouterLink.from(connectivity.getLinkProperties(candidate)).gateway())) continue;
             String ssid = RouterLink.ssid(this, candidate);
+            if (ssid.isEmpty() && !candidate.equals(RouterLink.activeWifi(this))) continue;
             if (!ssid.isEmpty() && !xiaomiSsid.isEmpty() && !ssid.equals(xiaomiSsid)) continue;
             if (!connectivity.bindProcessToNetwork(candidate)) continue;
             journal.event("network", "reconnected");
@@ -936,6 +965,7 @@ public final class RouterActivity extends Activity {
             networks.add(suggestion);
             savingWifi = true;
             if (xiaomiRunning) xiaomiStep = 1;
+            renderRouterHeader();
             checkpoint();
             progress.show(SetupProgress.Stage.ANDROID, "Подтверди сохранение Wi-Fi в окне Android.");
             startActivityForResult(new Intent(android.provider.Settings.ACTION_WIFI_ADD_NETWORKS)
@@ -943,6 +973,7 @@ public final class RouterActivity extends Activity {
             return true;
         } catch (android.content.ActivityNotFoundException | IllegalArgumentException ignored) {
             savingWifi = false;
+            renderRouterHeader();
             return false;
         }
     }
@@ -956,7 +987,9 @@ public final class RouterActivity extends Activity {
         boolean joined = expected != null && !expected.isEmpty() && expected.equals(RouterLink.ssid(this, network));
         String wifi = "Wi-Fi: " + (wifiSaved ? "сеть сохранена в Android" : "сохранение в Android не подтверждено")
                 + (joined ? ", подключение подтверждено." : ".");
-        lastResult = "Панель роутера отвечает.\n" + wifi + "\n" + wan;
+        long elapsed = Math.max(0, (System.currentTimeMillis() - setupStarted) / 1000);
+        lastResult = "Панель роутера отвечает.\n" + wifi + "\n" + wan
+                + "\nВремя настройки: " + elapsed / 60 + " мин " + elapsed % 60 + " с.";
         journal.event("assistant", "setup-verified");
         SetupCheckpoint.clear(this);
         pending = null;
@@ -1092,6 +1125,7 @@ public final class RouterActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request == SAVE_WIFI) {
             savingWifi = false;
+            renderRouterHeader();
             java.util.ArrayList<Integer> codes = data == null ? null : data.getIntegerArrayListExtra(
                     android.provider.Settings.EXTRA_WIFI_NETWORK_RESULT_LIST);
             journal.event("android", "wifi-save-result-" + result);

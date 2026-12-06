@@ -27,8 +27,10 @@ record SetupCheckpoint(String mode, String profileId, String gateway, long netwo
             long start = data.getLong("startedAt");
             long age = System.currentTimeMillis() - start;
             if (age < 0 || age > MAX_AGE) return null;
+            long handle = Math.abs(data.optLong("bootEpoch", 0) - bootEpoch()) < 120_000
+                    ? data.getLong("networkHandle") : -1;
             return new SetupCheckpoint(data.getString("mode"), data.optString("profileId"),
-                    data.getString("gateway"), data.getLong("networkHandle"), data.optString("originalSsid"),
+                    data.getString("gateway"), handle, data.optString("originalSsid"),
                     data.optString("targetSsid"), data.getInt("step"), data.optBoolean("wifiSaved"),
                     data.optBoolean("verifyWan"), start);
         } catch (IOException | JSONException error) {
@@ -41,7 +43,8 @@ record SetupCheckpoint(String mode, String profileId, String gateway, long netwo
             writeJson(file(context), new JSONObject().put("mode", mode).put("profileId", profileId)
                     .put("gateway", gateway).put("networkHandle", networkHandle)
                     .put("originalSsid", originalSsid).put("targetSsid", targetSsid).put("step", step)
-                    .put("wifiSaved", wifiSaved).put("verifyWan", verifyWan).put("startedAt", startedAt));
+                    .put("wifiSaved", wifiSaved).put("verifyWan", verifyWan).put("startedAt", startedAt)
+                    .put("bootEpoch", bootEpoch()));
             return true;
         } catch (IOException | JSONException error) {
             return false;
@@ -49,6 +52,10 @@ record SetupCheckpoint(String mode, String profileId, String gateway, long netwo
     }
 
     static void clear(Context context) { file(context).delete(); }
+
+    private static long bootEpoch() {
+        return System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime();
+    }
 
     private static AtomicFile file(Context context) {
         return new AtomicFile(new File(context.getFilesDir(), "router-setup.json"));

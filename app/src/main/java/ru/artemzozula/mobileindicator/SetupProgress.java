@@ -19,6 +19,7 @@ final class SetupProgress {
     private final TextView title, detail;
     private final ProgressBar bar;
     private String rendered = "";
+    private Stage current = Stage.PANEL;
 
     SetupProgress(Context context) {
         view = Ui.column(context);
@@ -38,6 +39,7 @@ final class SetupProgress {
     }
 
     void show(Stage stage, String message) {
+        current = stage;
         String caption = stage == Stage.DONE ? stage.label
                 : (stage.ordinal() + 1) + " из " + Stage.DONE.ordinal() + " · " + stage.label;
         if (rendered.equals(caption + "\n" + message)) return;
@@ -48,4 +50,6 @@ final class SetupProgress {
         bar.setProgress(Math.min(stage.ordinal() + 1, Stage.DONE.ordinal()));
         view.setVisibility(View.VISIBLE);
     }
+
+    Stage current() { return current; }
 }

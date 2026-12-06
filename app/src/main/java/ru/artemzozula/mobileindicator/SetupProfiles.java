@@ -10,7 +10,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.nio.channels.FileLock;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.util.ArrayList;
@@ -30,17 +32,31 @@ final class SetupProfiles {
         return new AtomicFile(new File(context.getFilesDir(), "setup-profiles.json"));
     }
 
-    static List<Profile> read(Context context) {
+    static synchronized List<Profile> read(Context context) {
+        try (RandomAccessFile file = lockFile(context); FileLock lock = file.getChannel().lock()) {
+            return readUnlocked(context);
+        } catch (IOException | JSONException error) {
+            return new ArrayList<>();
+        }
+    }
+
+    private static List<Profile> readUnlocked(Context context) throws IOException, JSONException {
         List<Profile> profiles = new ArrayList<>();
+        AtomicFile store = file(context);
+        if (!store.getBaseFile().exists() && !new File(store.getBaseFile() + ".bak").exists()) return profiles;
         try {
-            JSONArray items = SetupCheckpoint.readJson(file(context)).getJSONArray("profiles");
+            JSONArray items = SetupCheckpoint.readJson(store).getJSONArray("profiles");
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.getJSONObject(i);
                 profiles.add(new Profile(item.getString("id"), item.getString("title"), item.getString("prefix"),
                         item.getBoolean("fixedWan"), item.optString("iv"), item.optString("secret")));
             }
-        } catch (IOException | JSONException ignored) { }
+        } catch (java.io.FileNotFoundException ignored) { }
         return profiles;
+    }
+
+    private static RandomAccessFile lockFile(Context context) throws IOException {
+        return new RandomAccessFile(new File(context.getFilesDir(), "setup-profiles.lock"), "rw");
     }
 
     static Profile find(Context context, String id) {
@@ -48,19 +64,23 @@ final class SetupProfiles {
         return DEFAULT;
     }
 
-    static void save(Context context, Profile profile) throws IOException, JSONException {
-        List<Profile> profiles = read(context);
-        int slot = 0;
-        while (slot < profiles.size() && !profiles.get(slot).id().equals(profile.id())) slot++;
-        if (slot == profiles.size()) profiles.add(profile);
-        else profiles.set(slot, profile);
-        write(context, profiles);
+    static synchronized void save(Context context, Profile profile) throws IOException, JSONException {
+        try (RandomAccessFile file = lockFile(context); FileLock lock = file.getChannel().lock()) {
+            List<Profile> profiles = readUnlocked(context);
+            int slot = 0;
+            while (slot < profiles.size() && !profiles.get(slot).id().equals(profile.id())) slot++;
+            if (slot == profiles.size()) profiles.add(profile);
+            else profiles.set(slot, profile);
+            write(context, profiles);
+        }
     }
 
-    static void remove(Context context, String id) throws IOException, JSONException {
-        List<Profile> profiles = read(context);
-        profiles.removeIf(profile -> profile.id().equals(id));
-        write(context, profiles);
+    static synchronized void remove(Context context, String id) throws IOException, JSONException {
+        try (RandomAccessFile file = lockFile(context); FileLock lock = file.getChannel().lock()) {
+            List<Profile> profiles = readUnlocked(context);
+            profiles.removeIf(profile -> profile.id().equals(id));
+            write(context, profiles);
+        }
     }
 
     private static void write(Context context, List<Profile> profiles) throws IOException, JSONException {
@@ -71,9 +91,12 @@ final class SetupProfiles {
         SetupCheckpoint.writeJson(file(context), new JSONObject().put("profiles", items));
     }
 
-    static Profile withPassword(Profile profile, String password) throws GeneralSecurityException, IOException {
+    static synchronized Profile withPassword(Context context, Profile profile, String password)
+            throws GeneralSecurityException, IOException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, key(true));
+        try (RandomAccessFile file = lockFile(context); FileLock lock = file.getChannel().lock()) {
+            cipher.init(Cipher.ENCRYPT_MODE, key(true));
+        }
         cipher.updateAAD(profile.id().getBytes(StandardCharsets.UTF_8));
         return new Profile(profile.id(), profile.title(), profile.prefix(), profile.fixedWan(),
                 Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP),
@@ -104,7 +127,8 @@ final class SetupProfiles {
         String id = "legacy-" + manufacturer;
         try {
             if (find(context, id).id().isEmpty()) {
-                Profile encrypted = withPassword(new Profile(id, "Прежний пароль · " + manufacturer, "", true, "", ""), value);
+                Profile encrypted = withPassword(context,
+                        new Profile(id, "Прежний пароль · " + manufacturer, "", true, "", ""), value);
                 save(context, encrypted);
             }
             if (password(find(context, id)).equals(value)) preferences.edit().remove(preferenceKey).commit();
