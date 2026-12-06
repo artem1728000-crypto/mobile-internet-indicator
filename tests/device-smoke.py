@@ -21,7 +21,14 @@ def wait_for(text, *, field=None, scroll=False, timeout=32):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            for node in hierarchy().iter("node"):
+            nodes = list(hierarchy().iter("node"))
+            # A slow emulator boot can leave a background launcher ANR above the app.
+            if any("Pixel Launcher isn't responding" in node.get("text", "") for node in nodes):
+                close = next((node for node in nodes if node.get("text") == "Close app"), None)
+                if close is not None:
+                    tap_node(close, "Close Pixel Launcher")
+                    continue
+            for node in nodes:
                 label = node.get("text", "").casefold()
                 if text.casefold() in label and (field is None or node.get("class") == field):
                     return node
@@ -34,7 +41,10 @@ def wait_for(text, *, field=None, scroll=False, timeout=32):
 
 
 def tap(text, **kwargs):
-    node = wait_for(text, **kwargs)
+    tap_node(wait_for(text, **kwargs), text)
+
+
+def tap_node(node, text):
     left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
     assert left < right and top < bottom, text
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
