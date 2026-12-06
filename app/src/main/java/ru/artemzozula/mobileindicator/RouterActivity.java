@@ -88,6 +88,7 @@ public final class RouterActivity extends Activity {
     private boolean savingWifi;
     private boolean routerLost;
     private android.widget.Button tendaButton;
+    private LinearLayout xiaomiActions;
     private ConnectivityManager.NetworkCallback callback;
 
     @Override public void onCreate(Bundle state) {
@@ -147,10 +148,8 @@ public final class RouterActivity extends Activity {
         addAction(actions, "Снимок шага", this::takeCapture);
         Ui.add(header, actions, 6);
         tendaButton = Ui.button(this, "Tenda — настроить", true, this::promptTenda);
-        LinearLayout setupActions = new LinearLayout(this);
-        setupActions.addView(tendaButton, new LinearLayout.LayoutParams(0, -2, 1));
-        Ui.add(header, setupActions, 6);
-        LinearLayout xiaomiActions = new LinearLayout(this);
+        Ui.add(header, tendaButton, 6);
+        xiaomiActions = new LinearLayout(this);
         addAction(xiaomiActions, "Xiaomi AX3000t\n(Mediatek)", () -> promptXiaomi("Mediatek"));
         addAction(xiaomiActions, "Xiaomi AX3000t\n(Qualcomm)", () -> promptXiaomi("Qualcomm"));
         Ui.add(header, xiaomiActions, 6);
@@ -206,8 +205,11 @@ public final class RouterActivity extends Activity {
     }
 
     private void renderRouterHeader() {
+        String manufacturer = identity == null ? "" : identity.manufacturer();
         routerTitle.setText((identity == null ? "Роутер" : identity.name()) + " · " + gateway);
-        Ui.setRouterLogo(routerTitle, identity == null ? "" : identity.manufacturer());
+        Ui.setRouterLogo(routerTitle, manufacturer);
+        tendaButton.setVisibility("Xiaomi".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
+        xiaomiActions.setVisibility("Tenda".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
         String status = pageFailed ? "Не удалось загрузить панель роутера"
                 : identity == null || identity.firmware().isEmpty() ? "" : "MiWiFi " + identity.firmware();
         routerStatus.setText(status);

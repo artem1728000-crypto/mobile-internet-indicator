@@ -6,8 +6,8 @@ android {
         applicationId 'ru.artemzozula.mobileindicator'
         minSdk 26
         targetSdk 35
-        versionCode 40
-        versionName '2.14.8'
+        versionCode 41
+        versionName '2.14.9'
     }
     signingConfigs {
         release {
