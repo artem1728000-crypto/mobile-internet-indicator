@@ -58,6 +58,14 @@ test('Xiaomi Wi-Fi preserves Android confirmation and the selected naming profil
     assert.equal(p.find('input[name=name]').value, 'Office_BEEF');
 });
 
+test('Xiaomi WAN write does not follow unrelated controls when the page changed', () => {
+    const p = page('<div class="gotoPCVersion">前往电脑版</div>', '/main.html#/home');
+    let clicked = false;
+    p.find('.gotoPCVersion').onclick = () => { clicked = true; };
+    assert.equal(p.xiaomi('save'), 'wan-not-saved');
+    assert.equal(clicked, false);
+});
+
 for (const row of captures.scenarios) {
     test(row.manufacturer + ' ' + row.model + ' has a complete replay and persistent WAN verification', () => {
         assert.deepEqual(row.frames.map(([stage]) => stage),

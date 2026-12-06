@@ -5,6 +5,17 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SetupRecoveryTest {
+    @Test public void returningToQualcommDoesNotTrustHomeWifiEvenWhenItsGatewayMatches() {
+        assertEquals(XiaomiRecovery.Wifi.OTHER, XiaomiRecovery.classify(
+                "192.168.31.1", "Xiaomi_Test", "192.168.31.1", "Home", false));
+        assertEquals(XiaomiRecovery.Wifi.UNIDENTIFIED, XiaomiRecovery.classify(
+                "192.168.31.1", "Xiaomi_Test", "192.168.31.1", "", false));
+        assertEquals(XiaomiRecovery.Wifi.TARGET, XiaomiRecovery.classify(
+                "192.168.31.1", "Xiaomi_Test", "192.168.31.1", "Xiaomi_Test", false));
+        assertFalse(XiaomiRecovery.navigation("wan-saved"));
+        assertTrue(XiaomiRecovery.navigation("settings"));
+    }
+
     @Test public void resumesOnlyAtMatchingGatewayAndWifi() {
         SetupCheckpoint saved = new SetupCheckpoint("Xiaomi/Qualcomm", "", "192.168.31.1", 7,
                 "Factory", "Office", 4, true, true, 10);

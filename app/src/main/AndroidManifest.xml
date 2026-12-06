@@ -14,6 +14,8 @@
     <application android:label="Мастер роутеров" android:icon="@mipmap/ic_launcher"
         android:allowBackup="false" android:usesCleartextTraffic="true" android:theme="@style/AppTheme">
         <provider android:name=".UpdateFile" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"/>
+        <provider android:name=".SetupReportFile" android:authorities="${applicationId}.setup-reports"
+            android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -24,6 +26,7 @@
         <activity android:name=".HistoryActivity" android:exported="false"/>
         <activity android:name=".ProfileActivity" android:exported="false"/>
         <activity android:name=".SetupDemoActivity" android:exported="false"/>
+        <activity android:name=".SetupHistoryActivity" android:exported="false"/>
         <service android:name=".MonitorService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Continuous user-visible mobile connectivity status in the status bar"/>

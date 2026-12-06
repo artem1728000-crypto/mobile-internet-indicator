@@ -121,6 +121,8 @@ public final class MainActivity extends Activity {
         Ui.add(routerPanel, wifiCard, 14);
         Ui.add(routerPanel, Ui.button(this, "Профили установки", false,
                 () -> startActivity(new Intent(this, ProfileActivity.class))), 8);
+        Ui.add(routerPanel, Ui.button(this, "История настроек", false,
+                () -> startActivity(new Intent(this, SetupHistoryActivity.class))), 8);
         Ui.add(routerPanel, Ui.button(this, "Демонстрация без роутера", false,
                 () -> startActivity(new Intent(this, SetupDemoActivity.class))), 8);
         check = Ui.button(this, "Проверить сейчас", true, () -> command(MonitorService.ACTION_REFRESH));

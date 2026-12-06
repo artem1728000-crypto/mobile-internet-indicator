@@ -20,6 +20,7 @@ final class SetupProgress {
     private final ProgressBar bar;
     private String rendered = "";
     private Stage current = Stage.PANEL;
+    private java.util.function.Consumer<Stage> listener;
 
     SetupProgress(Context context) {
         view = Ui.column(context);
@@ -39,6 +40,7 @@ final class SetupProgress {
     }
 
     void show(Stage stage, String message) {
+        if (stage != current && listener != null) listener.accept(stage);
         current = stage;
         String caption = stage == Stage.DONE ? stage.label
                 : (stage.ordinal() + 1) + " из " + Stage.DONE.ordinal() + " · " + stage.label;
@@ -52,4 +54,6 @@ final class SetupProgress {
     }
 
     Stage current() { return current; }
+
+    void onStage(java.util.function.Consumer<Stage> listener) { this.listener = listener; }
 }

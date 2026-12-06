@@ -15,13 +15,66 @@ final class RouterJournal {
     private String started;
     private boolean truncated;
     private int size;
+    private final SetupHistory history;
+    private final String appVersion;
+    private long attempt;
+    private long lastAttempt;
+    private String lastXiaomiStep = "";
 
     RouterJournal(Context context) {
         file = new File(context.getFilesDir(), "router-journal.json");
+        history = new SetupHistory(context);
+        String version = "";
+        try { version = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
+        appVersion = version;
     }
 
     synchronized boolean isRecording() { return recording; }
-    boolean hasSaved() { return file.isFile(); }
+    synchronized boolean isCapturing() { return recording || attempt != 0; }
+
+    synchronized void track(long id, String scenario, RouterIdentity identity, boolean resumed, String phase) {
+        try {
+            history.start(id, scenario, appVersion);
+            attempt = lastAttempt = id;
+            history.identity(id, identity);
+            history.state(id, "running", phase, "");
+            lastXiaomiStep = "";
+            event("assistant", resumed ? "setup-resumed" : "setup-started");
+        } catch (android.database.sqlite.SQLiteException error) {
+            android.util.Log.w("RouterJournal", "Could not start setup history", error);
+            attempt = 0;
+        }
+    }
+
+    synchronized void identity(RouterIdentity identity) {
+        if (attempt == 0) return;
+        try { history.identity(attempt, identity); }
+        catch (android.database.sqlite.SQLiteException error) { android.util.Log.w("RouterJournal", "Could not save router identity", error); }
+    }
+
+    synchronized void state(String status, String phase, String reason, boolean stop) {
+        if (attempt == 0) return;
+        try { history.state(attempt, status, phase, reason); }
+        catch (android.database.sqlite.SQLiteException error) { android.util.Log.w("RouterJournal", "Could not update attempt", error); }
+        if (stop) attempt = 0;
+    }
+
+    synchronized void snapshot(String result) {
+        if (!isCapturing() || result == null) return;
+        try {
+            if (new org.json.JSONTokener(result).nextValue() instanceof String json) {
+                append(new JSONObject().put("source", "page").put("action", "step-snapshot")
+                        .put("snapshot", new JSONObject(json)));
+            }
+        } catch (org.json.JSONException ignored) { }
+    }
+
+    synchronized void close() {
+        attempt = 0;
+        recording = false;
+        history.close();
+    }
 
     synchronized void start() {
         events = new JSONArray();
@@ -38,7 +91,11 @@ final class RouterJournal {
     }
 
     synchronized void event(String source, String action) {
-        if (!recording) return;
+        if (!isCapturing()) return;
+        if (source.equals("xiaomi")) {
+            if (action.equals(lastXiaomiStep)) return;
+            lastXiaomiStep = action;
+        }
         try {
             JSONObject entry = new JSONObject().put("source", source).put("action", action);
             append(entry);
@@ -46,21 +103,34 @@ final class RouterJournal {
     }
 
     @JavascriptInterface public synchronized void record(String json) {
-        if (!recording || json == null || json.length() > 24000) return;
+        if (!isCapturing() || json == null || json.length() > 24000) return;
         try { append(new JSONObject(json)); }
         catch (org.json.JSONException ignored) { }
     }
 
     private void append(JSONObject entry) throws org.json.JSONException {
         entry = RouterSupport.sanitize(entry);
+        entry.put("receivedAt", java.time.OffsetDateTime.now().toString());
         int length = entry.toString().length();
+        if (attempt != 0) {
+            try { history.event(attempt, entry); }
+            catch (android.database.sqlite.SQLiteException error) { android.util.Log.w("RouterJournal", "Could not save setup event", error); }
+        }
+        if (!recording) return;
         if (events.length() >= 4000 || size + length > 2000000) { truncated = true; return; }
         size += length;
-        entry.put("receivedAt", java.time.OffsetDateTime.now().toString());
         events.put(entry);
     }
 
     synchronized String export() throws java.io.IOException, org.json.JSONException {
+        if (!recording && lastAttempt != 0 && started == null) {
+            try {
+                JSONObject report = history.report(lastAttempt);
+                if (report != null) return report.toString(2);
+            } catch (android.database.sqlite.SQLiteException error) {
+                throw new java.io.IOException("Setup history is unavailable", error);
+            }
+        }
         if (started == null) return RouterSupport.sanitize(new JSONObject(
                 new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8))).toString(2);
         String json = new JSONObject().put("format", 2).put("startedAt", started)
@@ -76,6 +146,12 @@ final class RouterJournal {
             throw error;
         }
         return json;
+    }
+
+    static JSONObject legacyReport(Context context) throws java.io.IOException, org.json.JSONException {
+        File file = new File(context.getFilesDir(), "router-journal.json");
+        return RouterSupport.sanitize(new JSONObject(new String(
+                new android.util.AtomicFile(file).readFully(), StandardCharsets.UTF_8)));
     }
 
     String script() {

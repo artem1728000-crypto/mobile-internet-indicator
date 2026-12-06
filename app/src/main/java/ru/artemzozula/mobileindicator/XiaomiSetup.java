@@ -89,7 +89,7 @@ final class XiaomiSetup {
                   if (expected === 'apply') return 'wait';
 
                   const login = find('input[name=passwd][type=password]');
-                  if (login && find('button[type=submit]', '登录') && find('span', '忘记密码')) {
+                  if (expected !== 'save' && login && find('button[type=submit]', '登录') && find('span', '忘记密码')) {
                     if (fill('login', login) === 'filled') return 'login-validating';
                     if (!ready(login)) return 'login-validating';
                     return click('login', find('button[type=submit]', '登录'));
@@ -100,9 +100,9 @@ final class XiaomiSetup {
                     return desktop || find('.more', '更多高级功能') || find('a', '常用设置')
                         || find('h3', 'WAN口选择') ? 'panel-confirmed' : 'unknown';
                   }
-                  if (desktop) return click('desktop', desktop);
+                  if (expected !== 'save' && desktop) return click('desktop', desktop);
                   const more = find('.more', '更多高级功能');
-                  if (more) return click('more', more);
+                  if (expected !== 'save' && more) return click('more', more);
                   const wan = find('h3', 'WAN口选择');
                   const mode = document.querySelector('select#wanCheck[name=wancheckSelect]');
                   if (wan && mode && !mode.disabled) {
@@ -137,6 +137,7 @@ final class XiaomiSetup {
                     }
                     return 'wan';
                   }
+                  if (expected === 'save') return 'wan-not-saved';
                   const internet = find('a', '上网设置') || find('a span', '上网设置')?.closest('a');
                   if (internet && find('a', '常用设置')) return click('internet', internet);
                   const settings = find('a', '常用设置');

@@ -29,6 +29,7 @@ public final class RouterActivity extends Activity {
     private static final int SAVE = 1;
     private static final int SAVE_WIFI = 2;
     private static final int SAVE_JOURNAL = 3;
+    private static final int READ_RESUME_WIFI = 4;
     private RouterJournal journal;
     private String journalExport;
     private static final String CAPTURE = """
@@ -123,11 +124,11 @@ public final class RouterActivity extends Activity {
         }
         callback = new ConnectivityManager.NetworkCallback() {
             @Override public void onLost(Network lost) {
-                if (lost.equals(network)) runOnUiThread(() -> {
-                    if (isDestroyed() || browser == null) return;
+                runOnUiThread(() -> {
+                    if (!lost.equals(network) || isFinishing() || isDestroyed() || browser == null) return;
                     routerLost = true;
                     journal.event("network", "disconnected");
-                    if (xiaomiRunning && (xiaomiVerifyWan || xiaomiPrepared) && !savingWifi && !xiaomiWaiting) {
+                    if (xiaomiRunning && !savingWifi && !xiaomiWaiting) {
                         waitForXiaomiWifi();
                         return;
                     }
@@ -136,6 +137,7 @@ public final class RouterActivity extends Activity {
                         return;
                     }
                     if (applyingTenda || savingWifi || xiaomiWaiting) return;
+                    if (setupActive()) pauseSetup("Подключись к Wi-Fi роутера, чтобы продолжить.");
                     browser.stopLoading();
                     Toast.makeText(RouterActivity.this, "Связь с роутером потеряна", Toast.LENGTH_LONG).show();
                     finish();
@@ -161,6 +163,8 @@ public final class RouterActivity extends Activity {
         Ui.add(header, routerTitle, 0);
         Ui.add(header, routerStatus, 2);
         progress = new SetupProgress(this);
+        progress.onStage(stage -> journal.state(stage == SetupProgress.Stage.RECONNECT ? "waiting" : "running",
+                stage.name(), "", false));
         Ui.add(header, progress.view, 6);
         resumeButton = Ui.button(this, "Продолжить настройку", true, () -> {
             if (setupActive() && !savingWifi) pauseSetup("Настройка приостановлена. Можно продолжить с этого шага.");
@@ -241,7 +245,7 @@ public final class RouterActivity extends Activity {
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (!allowed(Uri.parse(url)) || pageFailed) return;
-                if (journal.isRecording()) browser.evaluateJavascript(journal.script(), null);
+                if (journal.isCapturing()) browser.evaluateJavascript(journal.script(), null);
                 detectRouter(url, routerPage, 0);
             }
         });
@@ -261,12 +265,15 @@ public final class RouterActivity extends Activity {
         String recommendation = identity == null ? "" : identity.xiaomiPlatform();
         recommend(mediatekButton, "Mediatek", recommendation);
         recommend(qualcommButton, "Qualcomm", recommendation);
-        boolean canResume = pending != null && !active && identity != null
-                && pending.mode().startsWith(manufacturer + "/")
-                && pending.matches(gateway, network.getNetworkHandle(), RouterLink.ssid(this, network));
-        resumeButton.setText(active ? "Приостановить настройку" : "Продолжить настройку");
+        boolean sameRouterPanel = pending != null && !active && identity != null
+                && pending.mode().startsWith(manufacturer + "/") && pending.gateway().equals(gateway);
+        String currentSsid = sameRouterPanel ? RouterLink.ssid(this, network) : "";
+        boolean canResume = sameRouterPanel && pending.matches(gateway, network.getNetworkHandle(), currentSsid);
+        boolean needsWifi = sameRouterPanel && !canResume && currentSsid.isEmpty();
+        resumeButton.setText(active ? "Приостановить настройку"
+                : needsWifi ? "Подтвердить Wi-Fi для продолжения" : "Продолжить настройку");
         resumeButton.setEnabled(!savingWifi);
-        resumeButton.setVisibility(active || canResume ? android.view.View.VISIBLE : android.view.View.GONE);
+        resumeButton.setVisibility(active || canResume || needsWifi ? android.view.View.VISIBLE : android.view.View.GONE);
         String status = pageFailed ? "Не удалось загрузить панель роутера"
                 : identity == null || identity.firmware().isEmpty() ? "" : "MiWiFi " + identity.firmware();
         routerStatus.setText(status);
@@ -299,6 +306,7 @@ public final class RouterActivity extends Activity {
                             found.firmware().isEmpty() ? identity.firmware() : found.firmware());
                 }
                 identity = found;
+                journal.identity(found);
                 renderRouterHeader();
                 if (!setupActive() && setupMode.isEmpty())
                     progress.show(SetupProgress.Stage.PANEL, "Панель отвечает. Выбери настройку роутера.");
@@ -351,6 +359,9 @@ public final class RouterActivity extends Activity {
     private int xiaomiReconnectAttempts;
     private int xiaomiAttempts;
     private int xiaomiSession;
+    private String lastXiaomiView = "", lastXiaomiAction = "";
+    private int sameXiaomiView, xiaomiNavigationRetries;
+    private XiaomiRecovery.Wifi lastReconnectWifi;
     private String xiaomiOrigin;
     private String xiaomiPassword;
 
@@ -430,19 +441,20 @@ public final class RouterActivity extends Activity {
     }
 
     private void beginSetup(String mode, SetupProfiles.Profile chosen) {
+        beginSetup(mode, chosen, 0);
+    }
+
+    private void beginSetup(String mode, SetupProfiles.Profile chosen, long existingAttempt) {
         profile = chosen;
         originalSsid = RouterLink.ssid(this, network);
-        setupStarted = System.currentTimeMillis();
+        setupStarted = existingAttempt == 0 ? System.currentTimeMillis() : existingAttempt;
         setupMode = mode;
         lastResult = null;
         verifyButton.setVisibility(android.view.View.GONE);
         wifiSaved = false;
         xiaomiRetriedWan = false;
         tendaRetriedWan = false;
-        if (!journal.isRecording()) {
-            journal.start();
-        }
-        journal.event("assistant", "setup-started");
+        journal.track(setupStarted, mode, identity, existingAttempt != 0, SetupProgress.Stage.PANEL.name());
         ++resultCheck;
         renderRouterHeader();
     }
@@ -457,6 +469,10 @@ public final class RouterActivity extends Activity {
     }
 
     private void pauseSetup(String action) {
+        pauseSetup(action, "");
+    }
+
+    private void pauseSetup(String action, String error) {
         if (setupActive() && !setupMode.isEmpty()) checkpoint();
         xiaomiRunning = false;
         xiaomiPrepared = false;
@@ -470,6 +486,7 @@ public final class RouterActivity extends Activity {
         tendaButton.setText("Tenda — настроить");
         progress.show(progress.current(), action);
         journal.event("assistant", "setup-paused");
+        journal.state(error.isEmpty() ? "paused" : "error", progress.current().name(), error, true);
         renderRouterHeader();
     }
 
@@ -477,7 +494,12 @@ public final class RouterActivity extends Activity {
         SetupCheckpoint saved = pending;
         String manufacturer = identity == null ? "" : identity.manufacturer();
         if (saved == null || setupActive() || !saved.mode().startsWith(manufacturer + "/")
-                || !saved.matches(gateway, network.getNetworkHandle(), RouterLink.ssid(this, network))) return;
+                || !saved.gateway().equals(gateway)) return;
+        String currentSsid = RouterLink.ssid(this, network);
+        if (!saved.matches(gateway, network.getNetworkHandle(), currentSsid)) {
+            if (currentSsid.isEmpty()) requestResumeWifi();
+            return;
+        }
         SetupProfiles.Profile chosen = SetupProfiles.find(this, saved.profileId());
         if (!saved.profileId().isEmpty() && chosen.id().isEmpty()) {
             progress.show(SetupProgress.Stage.PANEL, "Профиль удалён. Запусти настройку с актуальным профилем.");
@@ -485,9 +507,8 @@ public final class RouterActivity extends Activity {
         }
         credentials("Продолжение настройки " + manufacturer, manufacturer, chosen, (value, selected) -> {
             if (routerLost || !saved.matches(gateway, network.getNetworkHandle(), RouterLink.ssid(this, network))) return;
-            beginSetup(saved.mode(), selected);
+            beginSetup(saved.mode(), selected, saved.startedAt());
             originalSsid = saved.originalSsid();
-            setupStarted = saved.startedAt();
             wifiSaved = saved.wifiSaved();
             if (manufacturer.equals("Xiaomi")) {
                 xiaomiStep = saved.step();
@@ -507,6 +528,27 @@ public final class RouterActivity extends Activity {
                 else recoverTendaStep(session, 0);
             }
         });
+    }
+
+    private void requestResumeWifi() {
+        String location = android.Manifest.permission.ACCESS_FINE_LOCATION;
+        if (checkSelfPermission(location) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            new android.app.AlertDialog.Builder(this).setTitle("Подтвердить сеть роутера")
+                    .setMessage("Android требует точную геолокацию, чтобы мастер прочитал имя текущего Wi-Fi.")
+                    .setNegativeButton("Отмена", null).setPositiveButton("Разрешить", (dialog, choice) ->
+                            requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION, location},
+                                    READ_RESUME_WIFI)).show();
+        } else {
+            android.location.LocationManager locations = getSystemService(android.location.LocationManager.class);
+            if (Build.VERSION.SDK_INT >= 28 && !locations.isLocationEnabled())
+                startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+            else progress.show(SetupProgress.Stage.RECONNECT, "Android пока не показывает имя сети. Переподключись к роутеру.");
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == READ_RESUME_WIFI) renderRouterHeader();
     }
 
     private void promptXiaomi(String platform) {
@@ -535,6 +577,9 @@ public final class RouterActivity extends Activity {
         xiaomiWaiting = false;
         xiaomiVerifyWan = verifyWan;
         xiaomiAttempts = 0;
+        xiaomiNavigationRetries = 0;
+        sameXiaomiView = 0;
+        lastXiaomiView = lastXiaomiAction = "";
         checkpoint();
         renderRouterHeader();
         runXiaomi();
@@ -545,14 +590,16 @@ public final class RouterActivity extends Activity {
                 || (xiaomiWaiting && xiaomiVerifyWan)) return;
         if (++xiaomiAttempts > 90) {
             journal.event("xiaomi", "step-timeout");
-            pauseSetup(xiaomiVerifyWan ? "Открой настройки WAN, чтобы повторить проверку порта."
-                    : "Открой приветствие Xiaomi или страницу входа.");
+            String prompt = xiaomiStep >= 3 ? "Открой настройки WAN Xiaomi и нажми «Продолжить настройку»."
+                    : "Открой приветствие Xiaomi или страницу входа.";
+            captureXiaomiStall(() -> pauseSetup(prompt, "step-timeout"));
             return;
         }
         applyingTenda = xiaomiPrepared;
         int session = xiaomiSession;
         String action = xiaomiPrepared ? "apply" : xiaomiVerifyWan ? "verify"
                 : xiaomiStep < 3 ? (profile.fixedWan() ? "auto" : "setup-only") : profile.fixedWan() ? "post" : "no-wan";
+        String view = browser.getUrl();
         evaluateRouterScript(XiaomiSetup.script(xiaomiOrigin, xiaomiPassword, action, profile.prefix()), result -> {
             if (!xiaomiRunning || session != xiaomiSession || isFinishing() || isDestroyed()) return;
             journal.event("xiaomi", result != null && result.startsWith("\"ssid:") ? "wifi-form-ready" : String.valueOf(result));
@@ -612,12 +659,46 @@ public final class RouterActivity extends Activity {
             }
             if ("\"wan-mode-menu\"".equals(result) || "\"wan-direct\"".equals(result) || "\"internet\"".equals(result))
                 progress.show(SetupProgress.Stage.WAN, "Открываем настройки WAN.");
+            String signal = result == null ? "unknown" : result.replace("\"", "");
+            if (xiaomiStep >= 3 && XiaomiRecovery.navigation(signal) && view != null && view.equals(browser.getUrl())) {
+                if (view.equals(lastXiaomiView) && signal.equals(lastXiaomiAction)) sameXiaomiView++;
+                else sameXiaomiView = 1;
+                lastXiaomiView = view;
+                lastXiaomiAction = signal;
+                if (sameXiaomiView == 5) {
+                    captureXiaomiStall(() -> {
+                        if (xiaomiNavigationRetries++ < 2) {
+                            journal.event("xiaomi", "navigation-retry");
+                            browser.reload();
+                        }
+                        scheduleXiaomi(this::runXiaomi, 1500);
+                    });
+                    return;
+                }
+            } else sameXiaomiView = 0;
             if (xiaomiVerifyWan && xiaomiAttempts % 5 == 0
                     && (result == null || "\"unknown\"".equals(result)
                     || "\"wan-restarting\"".equals(result) || "\"wan-mismatch\"".equals(result))) {
                 browser.reload();
             }
             scheduleXiaomi(this::runXiaomi, 1500);
+        });
+    }
+
+    private void captureXiaomiStall(Runnable continuation) {
+        int session = xiaomiSession;
+        if (routerLost || browserOrigin().isEmpty() || pageFailed) { continuation.run(); return; }
+        boolean[] captured = {false};
+        Runnable fallback = () -> {
+            if (captured[0]) return;
+            captured[0] = true;
+            if (xiaomiRunning && session == xiaomiSession && !isFinishing() && !isDestroyed()) continuation.run();
+        };
+        browser.postDelayed(fallback, 2000);
+        browser.evaluateJavascript(CAPTURE, result -> {
+            if (captured[0] || !xiaomiRunning || session != xiaomiSession || isFinishing() || isDestroyed()) return;
+            journal.snapshot(result);
+            fallback.run();
         });
     }
 
@@ -630,6 +711,7 @@ public final class RouterActivity extends Activity {
         if (xiaomiWaiting) return;
         xiaomiWaiting = true;
         xiaomiReconnectAttempts = 0;
+        lastReconnectWifi = null;
         progress.show(SetupProgress.Stage.RECONNECT, wifiSaved ? "Ждём переподключения к сохранённой сети."
                 : "Подключись к настроенной сети Wi-Fi.");
         scheduleXiaomi(this::resumeXiaomiAfterReconnect, 2000);
@@ -639,40 +721,37 @@ public final class RouterActivity extends Activity {
         if (!xiaomiWaiting || !xiaomiRunning || isFinishing() || isDestroyed()) return;
         if (++xiaomiReconnectAttempts > 180) {
             journal.event("xiaomi", "reconnect-timeout");
-            pauseSetup("Подключись к настроенному Wi-Fi и открой шлюз, чтобы продолжить.");
+            pauseSetup("Подключись к настроенному Wi-Fi и открой шлюз, чтобы продолжить.", "reconnect-timeout");
             return;
         }
-        for (Network candidate : connectivity.getAllNetworks()) {
-            NetworkCapabilities caps = connectivity.getNetworkCapabilities(candidate);
-            if (candidate.equals(network) || caps == null
-                    || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                    || !gateway.equals(RouterLink.from(connectivity.getLinkProperties(candidate)).gateway())) continue;
+        Network candidate = RouterLink.activeWifi(this);
+        if (candidate != null) {
             String ssid = RouterLink.ssid(this, candidate);
-            if (ssid.isEmpty() && !candidate.equals(RouterLink.activeWifi(this))) continue;
-            if (!ssid.isEmpty() && !xiaomiSsid.isEmpty() && !ssid.equals(xiaomiSsid)) continue;
-            if (!connectivity.bindProcessToNetwork(candidate)) continue;
-            journal.event("network", "reconnected");
-            network = candidate;
-            routerLost = false;
-            applyingTenda = false;
-            xiaomiWaiting = false;
-            xiaomiPrepared = false;
-            xiaomiStep = Math.max(xiaomiStep, 3);
-            xiaomiAttempts = 0;
-            browser.stopLoading();
-            browser.loadUrl(xiaomiOrigin + "/");
-            checkpoint();
-            scheduleXiaomi(this::runXiaomi, 1500);
-            return;
-        }
-        if (!routerLost && xiaomiReconnectAttempts >= 5 && network.equals(findWifi())) {
-            xiaomiPrepared = false;
-            xiaomiWaiting = false;
-            applyingTenda = false;
-            browser.reload();
-            scheduleXiaomi(this::runXiaomi, 1500);
-            return;
+            String currentGateway = RouterLink.from(connectivity.getLinkProperties(candidate)).gateway();
+            boolean same = candidate.equals(network);
+            XiaomiRecovery.Wifi wifi = XiaomiRecovery.classify(gateway, xiaomiSsid, currentGateway, ssid, same);
+            if (wifi != lastReconnectWifi && wifi != XiaomiRecovery.Wifi.TARGET) {
+                journal.event("network", wifi == XiaomiRecovery.Wifi.OTHER ? "wifi-other-network" : "wifi-unidentified");
+                progress.show(SetupProgress.Stage.RECONNECT, "Открой Wi-Fi нужного Xiaomi, чтобы продолжить.");
+            }
+            lastReconnectWifi = wifi;
+            if (wifi == XiaomiRecovery.Wifi.TARGET && (!same || routerLost || xiaomiReconnectAttempts >= 5)
+                    && connectivity.bindProcessToNetwork(candidate)) {
+                journal.event("network", "wifi-target-rebound");
+                network = candidate;
+                routerLost = false;
+                applyingTenda = false;
+                xiaomiWaiting = false;
+                xiaomiPrepared = false;
+                xiaomiAttempts = 0;
+                progress.show(xiaomiStep >= 3 ? SetupProgress.Stage.WAN : SetupProgress.Stage.PANEL,
+                        "Wi-Fi Xiaomi подключён. Открываем панель роутера.");
+                browser.stopLoading();
+                browser.loadUrl(xiaomiOrigin + "/");
+                checkpoint();
+                scheduleXiaomi(this::runXiaomi, 1500);
+                return;
+            }
         }
         scheduleXiaomi(this::resumeXiaomiAfterReconnect, 2000);
     }
@@ -749,8 +828,8 @@ public final class RouterActivity extends Activity {
         }
         if (tendaAttempt++ >= 30 || !boundWifi()) {
             journal.event("tenda", "timeout-or-network-lost");
-            finishTenda(tendaStep >= 30 ? "Открой настройки «Автосогласование WAN/LAN»."
-                    : "Проверь текущий экран мастера Tenda и нажми «Продолжить настройку».");
+            pauseSetup(tendaStep >= 30 ? "Открой настройки «Автосогласование WAN/LAN»."
+                    : "Проверь текущий экран мастера Tenda и нажми «Продолжить настройку».", "step-timeout");
             return;
         }
         String url = browser.getUrl();
@@ -908,7 +987,7 @@ public final class RouterActivity extends Activity {
     private void verifyTenda(int session, boolean reload) {
         if (session != tendaSession || isFinishing() || isDestroyed()) return;
         if (++tendaReconnectAttempts > 70) {
-            finishTenda("Подключись к настроенному Wi-Fi и продолжи проверку.");
+            pauseSetup("Подключись к настроенному Wi-Fi и продолжи проверку.", "reconnect-timeout");
             return;
         }
         if (!boundWifi()) {
@@ -992,6 +1071,7 @@ public final class RouterActivity extends Activity {
         lastResult = "Панель роутера отвечает.\n" + wifi + "\n" + wan
                 + "\nВремя настройки: " + elapsed / 60 + " мин " + elapsed % 60 + " с.";
         journal.event("assistant", "setup-verified");
+        journal.state("success", SetupProgress.Stage.DONE.name(), "", true);
         SetupCheckpoint.clear(this);
         pending = null;
         xiaomiRunning = false;
@@ -1030,25 +1110,26 @@ public final class RouterActivity extends Activity {
     private void evaluateRouterScript(String script, android.webkit.ValueCallback<String> callback) {
         String recorded = journal.script() + "(() => { window.__routerAssistantAction = true; try { return ("
                 + script + "); } finally { window.__routerAssistantAction = false; } })()";
-        browser.evaluateJavascript(journal.isRecording() ? recorded : script, callback);
+        browser.evaluateJavascript(journal.isCapturing() ? recorded : script, callback);
     }
 
     private void showSupport() {
         String journalAction = journal.isRecording() ? "Остановить и сохранить запись" : "Записать действия настройки";
         new android.app.AlertDialog.Builder(this).setTitle("Диагностика роутера")
-                .setItems(new String[]{"Пакет диагностики", "Снимок шага", journalAction, "Сохранить журнал"},
+                .setItems(new String[]{"История настроек", "Пакет диагностики", "Снимок шага", journalAction, "Сохранить журнал"},
                         (dialog, which) -> {
                             switch (which) {
-                                case 0 -> exportSupport();
-                                case 1 -> takeCapture();
-                                case 2 -> {
+                                case 0 -> startActivity(new Intent(this, SetupHistoryActivity.class));
+                                case 1 -> exportSupport();
+                                case 2 -> takeCapture();
+                                case 3 -> {
                                     if (journal.isRecording()) { journal.stop(); exportJournal(); }
                                     else {
                                         journal.start();
                                         if (!browserOrigin().isEmpty()) browser.evaluateJavascript(journal.script(), null);
                                     }
                                 }
-                                case 3 -> exportJournal();
+                                case 4 -> exportJournal();
                             }
                         }).show();
     }
@@ -1195,6 +1276,8 @@ public final class RouterActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (setupActive() && progress != null) journal.state("paused", progress.current().name(), "window-closed", true);
+        journal.close();
         tendaPassword = null;
         xiaomiPassword = null;
         if (callback != null) connectivity.unregisterNetworkCallback(callback);

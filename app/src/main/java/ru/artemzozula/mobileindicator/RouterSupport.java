@@ -9,7 +9,7 @@ import java.util.Set;
 final class RouterSupport {
     private static final String HIDDEN = "[скрыто]";
     private static final Set<String> STRUCTURE = keys("headings", "uiElements", "controls", "target",
-            "parent", "options", "events", "page", "link");
+            "parent", "options", "events", "page", "link", "snapshot");
     private static final Set<String> TEXT = keys("tag", "id", "name", "type", "text", "label", "action",
             "source", "route", "path", "receivedAt", "startedAt", "capturedAt", "classes", "target");
     private static final Set<String> NUMERIC = keys("format", "disabled", "checked", "truncated", "selectedIndex");
@@ -96,7 +96,8 @@ final class RouterSupport {
         }
         return value.matches("recording-(start|stop)|click|change|submit|navigation|loaded|"
                 + "(xiaomi|tenda)-button|wifi-save-result--?[0-9]+|disconnected|reconnected|"
-                + "setup-(paused|verified|started)|step-timeout|reconnect-timeout|timeout-or-network-lost|"
+                + "setup-(paused|verified|started|resumed)|step-timeout|reconnect-timeout|timeout-or-network-lost|"
+                + "step-snapshot|wifi-(other-network|unidentified|target-rebound)|navigation-retry|"
                 + "welcome|offline|dhcp|wifi-form-ready|wifi-validating|login|login-validating|more|"
                 + "desktop|settings|internet|wait|unknown|null|advance|ready-to-save|panel-confirmed|"
                 + "ax-review|manual-save|open-wan|wan-off|applied|wan(-ready|-saved|-port-1|-restarting|"
