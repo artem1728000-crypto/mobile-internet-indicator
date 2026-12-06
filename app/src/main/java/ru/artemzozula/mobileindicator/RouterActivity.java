@@ -108,6 +108,10 @@ public final class RouterActivity extends Activity {
                     if (isDestroyed() || browser == null) return;
                     routerLost = true;
                     journal.event("network", "disconnected");
+                    if (xiaomiRunning && xiaomiVerifyWan && !xiaomiWaiting) {
+                        waitForXiaomiWifi();
+                        return;
+                    }
                     if (applyingTenda || savingWifi || xiaomiWaiting) return;
                     browser.stopLoading();
                     Toast.makeText(RouterActivity.this, "Связь с роутером потеряна", Toast.LENGTH_LONG).show();
@@ -138,8 +142,11 @@ public final class RouterActivity extends Activity {
         tendaButton = Ui.button(this, "Tenda — настроить", true, this::promptTenda);
         LinearLayout setupActions = new LinearLayout(this);
         setupActions.addView(tendaButton, new LinearLayout.LayoutParams(0, -2, 1));
-        addAction(setupActions, "Xiaomi — настроить", this::promptXiaomi);
         Ui.add(header, setupActions, 6);
+        LinearLayout xiaomiActions = new LinearLayout(this);
+        addAction(xiaomiActions, "Xiaomi AX3000t\n(Mediatek)", () -> promptXiaomi("Mediatek"));
+        addAction(xiaomiActions, "Xiaomi AX3000t\n(Qualcomm)", () -> promptXiaomi("Qualcomm"));
+        Ui.add(header, xiaomiActions, 6);
         journalButton = Ui.button(this, "Записать действия настройки", false, this::toggleJournal);
         Ui.add(header, journalButton, 6);
         if (journal.hasSaved()) Ui.add(header, Ui.button(this, "Сохранить предыдущий журнал",
@@ -220,7 +227,8 @@ public final class RouterActivity extends Activity {
     private String xiaomiOrigin;
     private String xiaomiPassword;
 
-    private void promptXiaomi() {
+    @SuppressWarnings("deprecation")
+    private void promptXiaomi(String platform) {
         journal.event("app", "xiaomi-button");
         if (xiaomiRunning) {
             xiaomiRunning = false;
@@ -260,7 +268,7 @@ public final class RouterActivity extends Activity {
         }), 8);
         password.setText(getPreferences(MODE_PRIVATE).getString("xiaomi_password", ""));
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-                .setTitle("Xiaomi — автоматическая настройка")
+                .setTitle("Xiaomi AX3000t (" + platform + ")")
                 .setMessage("Пароль Wi-Fi и администратора")
                 .setView(content).setNegativeButton("Отмена", null)
                 .setPositiveButton("Начать", null).create();
@@ -277,25 +285,30 @@ public final class RouterActivity extends Activity {
             xiaomiPrepared = false;
             xiaomiVerifyWan = false;
             xiaomiAttempts = 0;
+            android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager)
+                    getApplicationContext().getSystemService(WIFI_SERVICE);
+            xiaomiSsid = wifi.getConnectionInfo().getSSID();
             runXiaomi();
         }));
         dialog.show();
     }
 
     private void runXiaomi() {
-        if (!xiaomiRunning || isFinishing() || isDestroyed() || routerLost) return;
+        if (!xiaomiRunning || isFinishing() || isDestroyed() || routerLost
+                || (xiaomiWaiting && xiaomiVerifyWan)) return;
         if (++xiaomiAttempts > 90) {
             journal.event("xiaomi", "step-timeout");
             xiaomiRunning = false;
-            Toast.makeText(this, "Не удалось завершить шаг Xiaomi. Сохрани снимок шага.", Toast.LENGTH_LONG).show();
+            applyingTenda = false;
+            xiaomiWaiting = false;
+            String message = xiaomiVerifyWan
+                    ? "Не удалось подтвердить закрепление WAN-порта 1. Сохрани снимок шага."
+                    : "Не удалось завершить шаг Xiaomi. Сохрани снимок шага.";
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
             return;
         }
         applyingTenda = xiaomiPrepared;
-        if (xiaomiPrepared && !xiaomiWaiting) {
-            xiaomiWaiting = true;
-            xiaomiReconnectAttempts = 0;
-            browser.postDelayed(this::resumeXiaomiAfterReconnect, 2000);
-        }
+        if (xiaomiPrepared && !xiaomiWaiting) waitForXiaomiWifi();
         evaluateRouterScript(XiaomiSetup.script(xiaomiOrigin, xiaomiPassword,
                 xiaomiPrepared ? "apply" : xiaomiVerifyWan ? "verify" : "auto"), result -> {
             if (!xiaomiRunning || isFinishing() || isDestroyed()) return;
@@ -318,13 +331,22 @@ public final class RouterActivity extends Activity {
                 Toast.makeText(this, "Ожидаем подключения к настроенной сети. Затем настройка WAN продолжится автоматически.", Toast.LENGTH_LONG).show();
                 return;
             }
-            if ("\"wan-saved\"".equals(result)) {
+            if ("\"wan-ready\"".equals(result)) {
                 xiaomiVerifyWan = true;
-                browser.postDelayed(() -> {
+                Network savingNetwork = network;
+                evaluateRouterScript(XiaomiSetup.script(xiaomiOrigin, xiaomiPassword, "save"), saved -> {
                     if (!xiaomiRunning || isFinishing() || isDestroyed()) return;
-                    browser.reload();
-                    browser.postDelayed(this::runXiaomi, 2000);
-                }, 3000);
+                    journal.event("xiaomi", String.valueOf(saved));
+                    if ("\"wan-not-saved\"".equals(saved)) {
+                        xiaomiVerifyWan = false;
+                        browser.postDelayed(this::runXiaomi, 1500);
+                        return;
+                    }
+                    xiaomiAttempts = 0;
+                    browser.postDelayed(() -> {
+                        if (savingNetwork.equals(network)) runXiaomi();
+                    }, 12000);
+                });
                 return;
             }
             if ("\"wan-confirmed\"".equals(result)) {
@@ -332,8 +354,19 @@ public final class RouterActivity extends Activity {
                 Toast.makeText(this, "WAN-порт 1 закреплён. Можно подключить кабель от оптического терминала.", Toast.LENGTH_LONG).show();
                 return;
             }
+            if (xiaomiVerifyWan && xiaomiAttempts % 5 == 0
+                    && (result == null || "\"unknown\"".equals(result)
+                    || "\"wan-restarting\"".equals(result) || "\"wan-mismatch\"".equals(result))) {
+                browser.reload();
+            }
             browser.postDelayed(this::runXiaomi, 1500);
         });
+    }
+
+    private void waitForXiaomiWifi() {
+        xiaomiWaiting = true;
+        xiaomiReconnectAttempts = 0;
+        browser.postDelayed(this::resumeXiaomiAfterReconnect, 2000);
     }
 
     @SuppressWarnings("deprecation")
@@ -356,8 +389,9 @@ public final class RouterActivity extends Activity {
             android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager)
                     getApplicationContext().getSystemService(WIFI_SERVICE);
             String ssid = wifi.getConnectionInfo().getSSID();
-            if (ssid != null && !ssid.equals("<unknown ssid>")
-                    && !ssid.equals("\"" + xiaomiSsid + "\"") && !ssid.equals(xiaomiSsid)) continue;
+            if (ssid != null && !ssid.equals("<unknown ssid>") && xiaomiSsid != null
+                    && !xiaomiSsid.equals("<unknown ssid>") && !ssid.equals(xiaomiSsid)
+                    && !ssid.equals("\"" + xiaomiSsid + "\"")) continue;
             if (!connectivity.bindProcessToNetwork(candidate)) continue;
             journal.event("network", "reconnected");
             network = candidate;
@@ -365,7 +399,6 @@ public final class RouterActivity extends Activity {
             applyingTenda = false;
             xiaomiWaiting = false;
             xiaomiPrepared = false;
-            xiaomiVerifyWan = false;
             xiaomiAttempts = 0;
             browser.stopLoading();
             browser.loadUrl(xiaomiOrigin + "/");
@@ -646,7 +679,8 @@ public final class RouterActivity extends Activity {
         String url = browser.getUrl();
         if (url == null || !allowed(Uri.parse(url))) return;
         browser.evaluateJavascript(CAPTURE, result -> {
-            if (isFinishing() || !url.equals(browser.getUrl()) || !network.equals(findWifi())) return;
+            if (isFinishing() || routerLost || !url.equals(browser.getUrl())
+                    || !network.equals(connectivity.getBoundNetworkForProcess())) return;
             try {
                 Object json = new JSONTokener(result).nextValue();
                 if (!(json instanceof String)) throw new org.json.JSONException("Empty capture");
