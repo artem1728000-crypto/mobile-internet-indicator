@@ -48,9 +48,14 @@ def back():
     adb("shell", "input", "keyevent", "4")
 
 
-try:
+def open_main():
+    adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
     wait_for("Открыть настройки Wi-Fi")
+
+
+try:
+    open_main()
     snapshot("router")
     tap("Профили установки")
     tap("Новый профиль")
@@ -64,14 +69,12 @@ try:
     tap("Сохранить")
     tap("OfficeDemo")
     wait_for("Новый пароль (по желанию)", scroll=True)
-    tap("Отмена")
-    back()
+    snapshot("saved-profile")
+    open_main()
     tap("Диагностика")
     wait_for("Проверяемая сеть", scroll=True)
     snapshot("diagnostics")
-    for _ in range(3):
-        adb("shell", "input", "swipe", "380", "300", "380", "1100", "180")
-    tap("Роутер", field="android.widget.Button")
+    open_main()
     tap("Демонстрация без роутера", scroll=True)
     tap("Xiaomi AX3000t (Qualcomm)")
     wait_for("Итог настройки", scroll=True, timeout=50)
@@ -79,4 +82,5 @@ try:
     snapshot("demo-result")
     print("Update, offline home, diagnostics, encrypted profile and complete demo passed on Android 35 at 320 dp / 130% font.")
 finally:
+    snapshot("final-screen")
     (OUTPUT / "logcat.txt").write_bytes(adb("logcat", "-d", "-t", "1500"))

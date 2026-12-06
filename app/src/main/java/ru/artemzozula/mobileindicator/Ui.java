@@ -29,6 +29,7 @@ final class Ui {
     }
 
     static LinearLayout screen(Activity activity) {
+        darkSystemBars(activity);
         ScrollView scroll = new ScrollView(activity);
         scroll.setBackgroundColor(BACK);
         scroll.setClipToPadding(false);
@@ -46,6 +47,15 @@ final class Ui {
         scroll.addView(page);
         activity.setContentView(scroll);
         return page;
+    }
+
+    static void darkSystemBars(Activity activity) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController controller = activity.getWindow().getInsetsController();
+            if (controller != null) controller.setSystemBarsAppearance(0,
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        }
     }
 
     static void pad(android.view.View v, int x, int y) {

@@ -1,4 +1,5 @@
 /.gradle/
+/tests/node_modules/
 /local.properties
 **/build/
 *.p12

@@ -69,6 +69,8 @@ public final class MainActivity extends Activity {
         LinearLayout tabs = new LinearLayout(this);
         routerTab = Ui.button(this, "Роутер", false, () -> showSection(false));
         diagnosticsTab = Ui.button(this, "Диагностика", false, () -> showSection(true));
+        Ui.pad(routerTab, 6, 8);
+        Ui.pad(diagnosticsTab, 6, 8);
         addHalf(tabs, routerTab);
         addHalf(tabs, diagnosticsTab);
         Ui.add(page, tabs, 14);

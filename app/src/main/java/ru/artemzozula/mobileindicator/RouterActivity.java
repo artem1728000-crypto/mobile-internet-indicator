@@ -103,6 +103,7 @@ public final class RouterActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        Ui.darkSystemBars(this);
         journal = new RouterJournal(this);
         gateway = getIntent().getStringExtra("gateway");
         if (state != null) capture = state.getString("capture");
