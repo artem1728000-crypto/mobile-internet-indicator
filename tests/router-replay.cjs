@@ -99,6 +99,36 @@ test('Xiaomi Wi-Fi preserves Android confirmation and the selected naming profil
     assert.equal(p.find('input[name=name]').value, 'Office_BEEF');
 });
 
+test('Xiaomi translates the login prompt, setting labels and confirmation text without changing values', async () => {
+    const p = page('<form><input name="passwd" type="password" placeholder="请输入管理密码">' +
+        '<button type="submit">登录</button><span>忘记密码</span></form>' +
+        '<label>自动配置DNS：</label><select><option value="1">强加密（WPA2个人版）</option></select>' +
+        '<div class="ipt-text dummy">智能选择WAN口（推荐）</div>' +
+        '<p>确定重启路由器，重启将断开和小米路由器的连接。</p><div id="device-name">密码</div>', '/main.html');
+    const input = p.find('input');
+    input.value = '请输入密码';
+    p.localizeXiaomi(true);
+    assert.equal(p.find('span').textContent, 'Забыли пароль?');
+    assert.equal(input.placeholder, 'Введите пароль администратора');
+    assert.equal(input.value, '请输入密码');
+    assert.equal(p.find('label').textContent, 'Получать DNS автоматически:');
+    assert.equal(p.find('option').label, 'WPA2-Personal');
+    assert.equal(p.find('select').value, '1');
+    assert.equal(p.find('.dummy').textContent, 'Автовыбор WAN (рекомендуется)');
+    assert.equal(p.find('p').textContent, 'Перезагрузить роутер? Соединение с ним прервётся.');
+    assert.equal(p.find('#device-name').textContent, '密码');
+
+    input.placeholder = '请输入密码';
+    await Promise.resolve();
+    assert.equal(input.placeholder, 'Введите пароль');
+    p.localizeXiaomi(false);
+    assert.equal(input.placeholder, '请输入密码');
+    assert.equal(p.find('span').textContent, '忘记密码');
+    assert.equal(p.find('option').label, '强加密（WPA2个人版）');
+    assert.equal(p.xiaomi(), 'login-validating');
+    p.window.close();
+});
+
 test('Xiaomi WAN write does not follow unrelated controls when the page changed', () => {
     const p = page('<div class="gotoPCVersion">前往电脑版</div>', '/main.html#/home');
     let clicked = false;
