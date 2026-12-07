@@ -446,7 +446,7 @@ public final class RouterActivity extends Activity {
         password.setSingleLine(true);
         password.setHint("Пароль Wi-Fi и администратора");
         password.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         password.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         password.setSaveEnabled(false);
         LinearLayout content = Ui.column(this);
@@ -467,6 +467,14 @@ public final class RouterActivity extends Activity {
         if (resumeProfile == null && options.size() > 1) Ui.add(content, profiles, 0);
         if (resumeProfile != null) Ui.add(content, Ui.text(this, resumeProfile.title(), 14, Ui.MUTED, false), 0);
         Ui.add(content, password, 8);
+        String saved = SetupProfiles.lastPassword(this, manufacturer);
+        String previous = !saved.isEmpty() ? saved : manufacturer.equals("Xiaomi")
+                ? getPreferences(MODE_PRIVATE).getString("xiaomi_password", "")
+                : getSharedPreferences("tenda_setup", MODE_PRIVATE).getString("last_password", "");
+        if (SetupProfiles.validPassword(previous)) Ui.add(content, Ui.button(this, "Использовать прошлый пароль", false, () -> {
+            password.setText(previous);
+            password.setSelection(password.length());
+        }), 8);
         if (resumeProfile == null && options.size() > 1 || resumeProfile != null && resumeProfile.hasPassword())
             Ui.add(content, Ui.button(this, "Вставить пароль профиля", false, () -> {
                 String secret = SetupProfiles.password(resumeProfile == null
@@ -474,10 +482,6 @@ public final class RouterActivity extends Activity {
                 if (secret.isEmpty()) password.setError("В профиле нет доступного пароля");
                 else password.setText(secret);
             }), 8);
-        String previous = manufacturer.equals("Xiaomi") ? getPreferences(MODE_PRIVATE).getString("xiaomi_password", "")
-                : getSharedPreferences("tenda_setup", MODE_PRIVATE).getString("last_password", "");
-        if (!previous.isEmpty()) Ui.add(content, Ui.button(this, "Вставить пароль из прежней версии", false,
-                () -> password.setText(previous)), 8);
         if (resumeProfile == null) Ui.add(content, Ui.button(this, "Сгенерировать пароль", false, () -> {
             java.security.SecureRandom random = new java.security.SecureRandom();
             String alphabet = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -485,9 +489,11 @@ public final class RouterActivity extends Activity {
             for (int i = 0; i < 14; i++) generated.append(alphabet.charAt(random.nextInt(alphabet.length())));
             password.setText(generated);
         }), 8);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(content);
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                 .setTitle(title)
-                .setView(content).setNegativeButton("Отмена", null)
+                .setView(scroll).setNegativeButton("Отмена", null)
                 .setPositiveButton(resumeProfile == null ? "Начать" : "Продолжить", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(-1).setOnClickListener(view -> {
             String value = password.getText().toString();
@@ -500,6 +506,14 @@ public final class RouterActivity extends Activity {
             start.run(value, resumeProfile == null ? options.get(profiles.getSelectedItemPosition()) : resumeProfile);
         }));
         dialog.show();
+    }
+
+    private void rememberPassword(String manufacturer, String value) {
+        try {
+            SetupProfiles.rememberLastPassword(this, manufacturer, value);
+        } catch (java.security.GeneralSecurityException | java.io.IOException | org.json.JSONException error) {
+            Toast.makeText(this, "Не удалось запомнить прошлый пароль", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void beginSetup(String mode, SetupProfiles.Profile chosen) {
@@ -573,6 +587,7 @@ public final class RouterActivity extends Activity {
         }
         credentials("Продолжение настройки " + manufacturer, manufacturer, chosen, (value, selected) -> {
             if (routerLost || !saved.matches(gateway, network.getNetworkHandle(), RouterLink.ssid(this, network))) return;
+            rememberPassword(manufacturer, value);
             beginSetup(saved.mode(), selected, saved.startedAt());
             originalSsid = saved.originalSsid();
             wifiSaved = saved.wifiSaved();
@@ -626,6 +641,7 @@ public final class RouterActivity extends Activity {
         }
         credentials("Xiaomi AX3000t (" + platform + ")", "Xiaomi", null, (value, chosen) -> {
             if (setupActive() || routerLost || browserOrigin().isEmpty()) return;
+            rememberPassword("Xiaomi", value);
             beginSetup("Xiaomi/" + platform, chosen);
             xiaomiStep = 0;
             xiaomiSsid = originalSsid;
@@ -878,6 +894,7 @@ public final class RouterActivity extends Activity {
                 : rx ? "Настройка Tenda RX2 Pro" : "Настройка Tenda TX2L Pro";
         credentials(title, "Tenda", null, (value, chosen) -> {
             if (setupActive() || routerLost || browserOrigin().isEmpty()) return;
+            rememberPassword("Tenda", value);
             beginSetup("Tenda/" + (wan ? "wan" : ax ? "ax" : merge ? "merge" : rx ? "rx" : "tx"), chosen);
             tendaPassword = value;
             tendaAttempt = 0;

@@ -24,6 +24,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 final class SetupProfiles {
     static final Profile DEFAULT = new Profile("", "Заводское имя", "", true, "", "");
+    private static final String LAST_PASSWORD = "last-password-";
     record Profile(String id, String title, String prefix, boolean fixedWan, String iv, String secret) {
         boolean hasPassword() { return !secret.isEmpty(); }
     }
@@ -32,7 +33,13 @@ final class SetupProfiles {
         return new AtomicFile(new File(context.getFilesDir(), "setup-profiles.json"));
     }
 
-    static synchronized List<Profile> read(Context context) {
+    static List<Profile> read(Context context) {
+        List<Profile> profiles = readAll(context);
+        profiles.removeIf(profile -> profile.id().startsWith(LAST_PASSWORD));
+        return profiles;
+    }
+
+    private static synchronized List<Profile> readAll(Context context) {
         try (RandomAccessFile file = lockFile(context); FileLock lock = file.getChannel().lock()) {
             return readUnlocked(context);
         } catch (IOException | JSONException error) {
@@ -60,7 +67,7 @@ final class SetupProfiles {
     }
 
     static Profile find(Context context, String id) {
-        for (Profile profile : read(context)) if (profile.id().equals(id)) return profile;
+        for (Profile profile : readAll(context)) if (profile.id().equals(id)) return profile;
         return DEFAULT;
     }
 
@@ -118,6 +125,17 @@ final class SetupProfiles {
 
     static boolean validPassword(String password) {
         return password.length() >= 8 && password.length() <= 63 && password.matches("[ -~]+");
+    }
+
+    static String lastPassword(Context context, String manufacturer) {
+        String recent = password(find(context, LAST_PASSWORD + manufacturer));
+        return recent.isEmpty() ? password(find(context, "legacy-" + manufacturer)) : recent;
+    }
+
+    static void rememberLastPassword(Context context, String manufacturer, String password)
+            throws GeneralSecurityException, IOException, JSONException {
+        Profile slot = new Profile(LAST_PASSWORD + manufacturer, "", "", false, "", "");
+        save(context, withPassword(context, slot, password));
     }
 
     static void migrateLegacy(Context context, String manufacturer, android.content.SharedPreferences preferences,

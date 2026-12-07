@@ -35,7 +35,8 @@ def wait_for(text, *, field=None, scroll=False, timeout=32):
         except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             pass
         if scroll:
-            adb("shell", "input", "swipe", "360", "1000", "360", "460", "300")
+            swipe = ("360", "1000", "360", "460", "300") if scroll is True else scroll
+            adb("shell", "input", "swipe", *swipe)
         time.sleep(0.25)
     raise AssertionError(f"Control was not found: {text}")
 
@@ -89,6 +90,33 @@ def check_router_header():
     print(f"Collapsing the router header freed {expanded_top - collapsed_top} px for the web panel.", flush=True)
 
 
+def open_router_password():
+    open_main()
+    wait_for("Шлюз ", timeout=55)
+    tap("Настроить роутер")
+    wait_for("Панель отвечает")
+    tap("Mediatek", field="android.widget.Button", scroll=("360", "600", "360", "260", "300"))
+    return wait_for("Пароль Wi-Fi и администратора", field="android.widget.EditText")
+
+
+def check_last_router_password():
+    test_password = "SyntheticRouter42"
+    edit = open_router_password()
+    assert edit.get("password") == "false", "Setup input still masks the password"
+    tap_node(edit, "router password")
+    adb("shell", "input", "text", test_password)
+    wait_for(test_password, field="android.widget.EditText")
+    back()
+    tap("Начать", field="android.widget.Button")
+    wait_for("Приостановить настройку", field="android.widget.Button")
+
+    open_router_password()
+    tap("Использовать прошлый пароль", field="android.widget.Button")
+    wait_for(test_password, field="android.widget.EditText")
+    tap("Отмена", field="android.widget.Button")
+    print("Router password was visible and could be reused after restarting the app.", flush=True)
+
+
 try:
     open_main()
     snapshot("router")
@@ -126,6 +154,7 @@ try:
     assert "Status: ok" in wifi_panel, wifi_panel
     snapshot("wifi-panel")
     check_router_header()
+    check_last_router_password()
     print("Update, offline home, diagnostics, encrypted profile and complete demo passed on Android 35 at 320 dp / 130% font.")
 finally:
     snapshot("final-screen")

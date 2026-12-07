@@ -60,6 +60,11 @@ jobs:
           adb install -r candidate/mobile-internet-indicator.apk
           adb shell svc wifi disable
           adb shell svc data disable
+          mkdir -p "$RUNNER_TEMP/router-panel"
+          printf '%s\n' '<!doctype html><title>MiWiFi</title><h1>Router test panel</h1>' > "$RUNNER_TEMP/router-panel/index.html"
+          sudo timeout 12m python3 -m http.server 80 --bind 127.0.0.1 --directory "$RUNNER_TEMP/router-panel" \
+            > device-results/test-panel.log 2>&1 &
+          curl --fail --silent --retry 5 --retry-connrefused -o /dev/null http://127.0.0.1/
           python3 tests/device-smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
