@@ -76,6 +76,8 @@ public final class RouterActivity extends Activity {
     private RouterIdentity identity;
     private TextView routerTitle, routerStatus;
     private int routerPage;
+    private String xiaomiPanelUrl;
+    private boolean xiaomiLocalized;
     private boolean pageFailed;
     private SetupProgress progress;
     private SetupProfiles.Profile profile = SetupProfiles.DEFAULT;
@@ -235,6 +237,8 @@ public final class RouterActivity extends Activity {
 
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 routerPage++;
+                xiaomiPanelUrl = null;
+                xiaomiLocalized = false;
                 pageFailed = false;
                 renderRouterHeader();
             }
@@ -273,6 +277,11 @@ public final class RouterActivity extends Activity {
     private void renderRouterHeader() {
         String manufacturer = identity == null ? "" : identity.manufacturer();
         boolean active = setupActive();
+        boolean translate = "Xiaomi".equals(manufacturer) && !active && !pageFailed && !routerLost;
+        if (xiaomiPanelUrl != null && translate != xiaomiLocalized) {
+            xiaomiLocalized = translate;
+            browser.evaluateJavascript(XiaomiLocalization.script(xiaomiPanelUrl, translate), null);
+        }
         routerTitle.setText((identity == null ? "Роутер" : identity.name()) + " · " + gateway);
         Ui.setRouterLogo(routerTitle, manufacturer);
         tendaButton.setVisibility(active || "Xiaomi".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
@@ -322,6 +331,8 @@ public final class RouterActivity extends Activity {
                             found.firmware().isEmpty() ? identity.firmware() : found.firmware());
                 }
                 identity = found;
+                if (found.manufacturer().equals("Xiaomi"))
+                    xiaomiPanelUrl = Uri.parse(url).buildUpon().fragment(null).build().toString();
                 journal.identity(found);
                 renderRouterHeader();
                 if (!setupActive() && setupMode.isEmpty())
@@ -600,6 +611,7 @@ public final class RouterActivity extends Activity {
         sameXiaomiView = 0;
         lastXiaomiView = lastXiaomiAction = "";
         checkpoint();
+        // Restore the original labels before the wizard searches for its controls.
         renderRouterHeader();
         runXiaomi();
     }

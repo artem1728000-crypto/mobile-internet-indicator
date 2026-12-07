@@ -16,6 +16,7 @@ function template(cls) {
 }
 
 const xiaomi = template('XiaomiSetup');
+const localizeXiaomi = template('XiaomiLocalization');
 const tenda = template('TendaSetup');
 const identify = template('RouterIdentity');
 const quote = JSON.stringify;
@@ -28,6 +29,10 @@ function page(html, route = '/') {
         window,
         find: selector => window.document.querySelector(selector),
         brand: () => JSON.parse(window.eval(identify.replace('%s', quote(new URL(origin).hostname)))),
+        localizeXiaomi: (enabled, url = origin + route) => {
+            const args = [quote(url), String(enabled)];
+            window.eval(localizeXiaomi.replace(/%s/g, () => args.shift()));
+        },
         xiaomi: (phase = 'auto', prefix = '') => {
             const args = [origin, password, phase, prefix].map(quote);
             return window.eval(xiaomi.replace(/%s/g, () => args.shift()));
@@ -38,6 +43,42 @@ function page(html, route = '/') {
         }
     };
 }
+
+test('Xiaomi localizes late menu labels and restores the controls before automation', async () => {
+    const route = '/main.html';
+    const p = page('<a href="#wifi"><i></i> 常用设置 </a><div class="gotoPCVersion">前往电脑版</div>' +
+        '<main></main><input name="ssid" value="保存"><select><option value="fixed">固定WAN口</option>' +
+        '<option>自动获取IP</option></select>', route);
+    p.localizeXiaomi(true, origin + '/other');
+    assert.equal(p.find('a').textContent, ' 常用设置 ');
+    assert.equal(p.brand().manufacturer, 'Xiaomi');
+    p.localizeXiaomi(true);
+    assert.equal(p.find('a').textContent, ' Основные настройки ');
+    assert.ok(p.find('a i'));
+    assert.equal(p.find('a').getAttribute('href'), '#wifi');
+    assert.equal(p.find('input').value, '保存');
+    assert.equal(p.find('select').value, 'fixed');
+    assert.equal(p.find('option[value]').label, 'Фиксированный порт WAN');
+    assert.equal(p.find('option:not([value])').value, '自动获取IP');
+
+    p.window.location.hash = '#wifi';
+    p.find('main').innerHTML = '<h3>Wi-Fi设置</h3><button>保存</button><div contenteditable><label>保存</label></div>';
+    await Promise.resolve();
+    assert.equal(p.find('h3').textContent, 'Настройки Wi-Fi');
+    assert.equal(p.find('button').textContent, 'Сохранить');
+    assert.equal(p.find('[contenteditable]').textContent, '保存');
+
+    p.find('button').firstChild.data = '取消';
+    await Promise.resolve();
+    assert.equal(p.find('button').textContent, 'Отмена');
+    p.localizeXiaomi(false);
+    assert.equal(p.find('button').textContent, '取消');
+    assert.equal(p.find('option[value]').label, '固定WAN口');
+    assert.equal(p.xiaomi('no-wan'), 'panel-confirmed');
+    p.localizeXiaomi(true);
+    assert.equal(p.find('button').textContent, 'Отмена');
+    p.window.close();
+});
 
 test('Xiaomi Wi-Fi preserves Android confirmation and the selected naming profile', () => {
     const p = page('<title>MiWiFi</title><h4>Wi-Fi设置</h4><input name="name" value="Xiaomi_BEEF">' +
