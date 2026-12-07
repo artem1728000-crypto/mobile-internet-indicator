@@ -15,7 +15,8 @@ final class XiaomiLocalization {
                   }
                   if (window.__routerRestoreXiaomiLabels) return;
 
-                  const normalize = label => label.trim().replace(/\\s+/g, ' ').replace(/（/g, '(').replace(/）/g, ')');
+                  const normalize = label => label.trim().replace(/\\s+/g, ' ').replace(/（/g, '(').replace(/）/g, ')')
+                      .replace(/\\s*，\\s*/g, '，').replace(/ +《/g, '《').replace(/(?:\\.{2,}|…+)$/, '…');
                   const labels = new Map(Object.entries({
                     '路由状态': 'Состояние роутера', '系统状态': 'Состояние системы',
                     '常用设置': 'Основные настройки', '高级设置': 'Расширенные настройки',
@@ -87,17 +88,66 @@ final class XiaomiLocalization {
                     '该操作将重启 Wi-Fi 并导致 Wi-Fi 下的所有设备失去连接，是否确认修改？':
                         'Wi-Fi перезапустится. Все подключённые устройства временно потеряют связь. Применить изменения?'
                   }).map(([label, translation]) => [normalize(label), translation]));
+                  // These fixed MiWiFi captions also appear in unclassed spans and divs.
+                  const setupLabels = new Map(Object.entries({
+                    '欢迎使用小米路由器': 'Добро пожаловать в MiWiFi',
+                    '请输入路由器管理密码': 'Введите пароль администратора',
+                    '扫描二维码，下载米家APP': 'Отсканируйте QR-код, чтобы скачать Xiaomi Home',
+                    '已阅读并同意小米路由器': 'Я принимаю ',
+                    '《用户许可使用协议》': 'лицензионное соглашение Xiaomi',
+                    '已阅读并同意小米路由器《用户许可使用协议》': 'Я принимаю лицензионное соглашение Xiaomi',
+                    '已加入': 'Я участвую в ', '《用户体验改善计划》': 'программе улучшения продукта',
+                    '已加入《用户体验改善计划》': 'Я участвую в программе улучшения продукта',
+                    '版权所有 小米移动软件有限公司': '© Xiaomi Mobile Software Co., Ltd.',
+                    '网络出现问题': 'Проблема с подключением', '路由器稳定运行中': 'Роутер работает',
+                    '外网不通的原因可能是': 'Возможные причины отсутствия интернета',
+                    'WAN口网络连接异常/宽带账号密码错误': 'Нет связи через WAN или неверны данные входа у провайдера',
+                    'IP未获取/DNS解析异常': 'Не получен IP-адрес или не отвечает DNS',
+                    '建议您进行网络诊断定位具体问题': 'Запустите диагностику, чтобы выяснить причину',
+                    '立即进行网络诊断': 'Проверить подключение',
+                    '上网模式设置': 'Режим интернета', '宽带账号信息': 'Данные провайдера',
+                    '任意网口': 'Любой порт', '光猫或入户网口': 'Оптический модем или розетка Ethernet',
+                    '请确保接入到运营商宽带的网线已插在路由器的任意网口上':
+                        'Подключите кабель провайдера к одному из портов роутера',
+                    '请确认网线是否插紧或损坏，光猫是否连接电源':
+                        'Проверьте кабель, его разъёмы и питание оптического модема',
+                    '若仍然无法上网，请联系您的': 'Если интернета всё ещё нет, свяжитесь с ',
+                    '宽带运营商': 'провайдером',
+                    '若仍然无法上网，请联系您的宽带运营商': 'Если интернета всё ещё нет, свяжитесь с провайдером',
+                    '重新检测': 'Проверить снова', '您也可以': 'Можно также ',
+                    '工作模式': 'Режим работы', '路由模式': 'Режим роутера',
+                    '请选择上网连接类型': 'Выберите тип подключения к интернету',
+                    '宽带账号上网': 'Через учётную запись', '宽带账号上网 PPPoE': 'Через учётную запись (PPPoE)',
+                    '宽带账号上网PPPoE': 'Через учётную запись (PPPoE)',
+                    '上网向导': 'Настройка интернета',
+                    '不同Wi-Fi频段合并，使用相同的Wi-Fi名称。系统将自动为你选择最佳的Wi-Fi频段接入':
+                        'У диапазонов будет одно имя сети. Роутер автоматически выберет подходящий диапазон.',
+                    'Wi-Fi密码至少8位': 'Не менее 8 символов',
+                    '将Wi-Fi密码作为路由器管理密码': 'Использовать пароль Wi-Fi для входа в панель роутера',
+                    '路由空闲时为您自动升级固件版本，以便提供更好体验': 'Автоматически обновлять прошивку, когда роутер не занят',
+                    '启用160MHz频宽': 'Включить ширину канала 160 МГц', '启用IPv6功能': 'Включить IPv6',
+                    '当前为DHCP模式，您也可以选择其他模式': 'Выбран DHCP. Можно выбрать другой режим. ',
+                    '手动配置': 'Настроить вручную',
+                    '当前为DHCP模式，您也可以选择其他模式 手动配置': 'Выбран DHCP. Другой режим можно указать вручную',
+                    '当前为DHCP模式，您也可以选择其他模式手动配置': 'Выбран DHCP. Другой режим можно указать вручную',
+                    '正在配置中，请稍候…': 'Применяем настройки. Подождите…',
+                    '配置完成，Wi-Fi重启中': 'Настройка завершена. Wi-Fi перезапускается',
+                    '再次连接Wi-Fi即可访问互联网': 'Подключитесь к Wi-Fi заново',
+                    '您的Wi-Fi密码如下，建议截图保存': 'Пароль Wi-Fi указан ниже',
+                    '您已启用双频合一': 'Диапазоны Wi-Fi объединены', '管理后台': 'Панель роутера'
+                  }).map(([label, translation]) => [normalize(label), translation]));
                   const controls = 'a,button,label,h1,h2,h3,h4,h5,h6,p,th,dt,li,legend,summary,'
                       + 'option[value],[role=button],[role=tab],.more,.gotoPCVersion,.ipt-text,.title,.label';
                   const excluded = 'script,style,textarea,pre,code,[contenteditable],#routermodel,#routerversion';
                   const changes = new Map();
                   const placeholders = new Map();
-                  const translatedLabel = label => {
-                    const key = normalize(label);
+                  const translatedLabel = (label, dictionary) => {
+                    const count = label.match(/^\\d+[.)]\\s*/)?.[0] || '';
+                    const key = normalize(label.slice(count.length));
                     const suffix = key.match(/\\s*[:：]$/)?.[0];
                     const original = suffix ? key.slice(0, -suffix.length) : key;
-                    const translation = labels.get(original);
-                    return translation && (suffix ? translation + ':' : translation);
+                    const translation = dictionary.get(original);
+                    return translation && count + (suffix ? translation.trimEnd() + ':' : translation);
                   };
 
                   const restore = (node, change) => {
@@ -110,21 +160,24 @@ final class XiaomiLocalization {
                     const parent = node.parentElement;
                     const option = parent?.closest('option');
                     const original = change?.translated === node.data ? change.original : node.data;
+                    const label = original.trim();
                     const forgotPassword = original.trim() === '忘记密码' && parent?.matches('span')
                         && document.querySelector('input[name=passwd][type=password]');
-                    if ((!parent?.closest(controls) && !forgotPassword) || parent?.closest(excluded)
+                    const result = label.match(/^(管理后台|管理密码)\\s*[:：](.*)$/s);
+                    const translation = translatedLabel(label, setupLabels)
+                        || (result && (setupLabels.get(result[1]) || labels.get(result[1])) + ':' + result[2])
+                        || (label === '小米路由器' && parent?.closest('svg text') && 'Роутер Xiaomi')
+                        || ((forgotPassword || parent?.closest(controls)) && translatedLabel(label, labels));
+                    if (!translation || parent?.closest(excluded)
                         || (option && (!option.hasAttribute('value') || option.hasAttribute('label')))) {
                       if (change) restore(node, change);
                       return;
                     }
                     if (change?.translated === node.data) return;
                     changes.delete(node);
-                    const label = original.trim();
-                    const translation = translatedLabel(label);
-                    if (!translation) return;
                     const start = original.indexOf(label);
-                    const translated = original.slice(0, start) + translation
-                        + original.slice(start + label.length);
+                    const tail = original.slice(start + label.length);
+                    const translated = original.slice(0, start) + (tail ? translation.trimEnd() : translation) + tail;
                     changes.set(node, {original, translated});
                     node.data = translated;
                   };
@@ -132,7 +185,7 @@ final class XiaomiLocalization {
                     const original = input.getAttribute('placeholder');
                     if (placeholders.get(input)?.translated === original) return;
                     placeholders.delete(input);
-                    const translated = original && translatedLabel(original);
+                    const translated = original && (translatedLabel(original, setupLabels) || translatedLabel(original, labels));
                     if (!translated) return;
                     placeholders.set(input, {original, translated});
                     input.setAttribute('placeholder', translated);

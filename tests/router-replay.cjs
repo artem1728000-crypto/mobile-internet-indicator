@@ -137,6 +137,42 @@ test('Xiaomi WAN write does not follow unrelated controls when the page changed'
     assert.equal(clicked, false);
 });
 
+test('Xiaomi setup translates plain captions and split links and restores original firmware text', async () => {
+    const p = page('<div id="welcome">欢迎使用小米路由器</div>' +
+        '<label id="agreement"><input type="checkbox" name="protocal" checked>已阅读并同意小米路由器 ' +
+        '<a href="#license">《用户许可使用协议》</a></label><a class="button">马上体验</a>' +
+        '<input name="passwd" type="password" placeholder="请输入路由器管理密码">' +
+        '<div id="problem">外网不通的原因可能是：</div><div id="cable">1. 请确保接入到运营商宽带的网线已插在路由器的任意网口上</div>' +
+        '<div id="mode">宽带账号上网 <span>PPPoE</span></div><span id="wifi">启用160MHz频宽</span>' +
+        '<input name="password" type="password" placeholder="Wi-Fi密码至少8位">' +
+        '<div id="progress">正在配置中， 请稍候......</div><div id="result">管理密码： fixture-secret</div>' +
+        '<span id="ssid">小米路由器</span>', '/main.html');
+    assert.equal(p.brand().manufacturer, 'Xiaomi');
+    p.localizeXiaomi(true);
+    assert.equal(p.find('#welcome').textContent, 'Добро пожаловать в MiWiFi');
+    assert.equal(p.find('#agreement').textContent, 'Я принимаю лицензионное соглашение Xiaomi');
+    assert.equal(p.find('#agreement a').getAttribute('href'), '#license');
+    assert.equal(p.find('#agreement input').checked, true);
+    assert.equal(p.find('input[name=passwd]').placeholder, 'Введите пароль администратора');
+    assert.equal(p.find('#problem').textContent, 'Возможные причины отсутствия интернета:');
+    assert.equal(p.find('#cable').textContent, '1. Подключите кабель провайдера к одному из портов роутера');
+    assert.equal(p.find('#mode').textContent, 'Через учётную запись PPPoE');
+    assert.equal(p.find('#wifi').textContent, 'Включить ширину канала 160 МГц');
+    assert.equal(p.find('input[name=password]').placeholder, 'Не менее 8 символов');
+    assert.equal(p.find('#progress').textContent, 'Применяем настройки. Подождите…');
+    assert.equal(p.find('#result').textContent, 'Пароль администратора: fixture-secret');
+    assert.equal(p.find('#ssid').textContent, '小米路由器');
+
+    p.find('#progress').textContent = '配置完成， Wi-Fi重启中';
+    await Promise.resolve();
+    assert.equal(p.find('#progress').textContent, 'Настройка завершена. Wi-Fi перезапускается');
+    p.localizeXiaomi(false);
+    assert.equal(p.find('#progress').textContent, '配置完成， Wi-Fi重启中');
+    assert.equal(p.find('#result').textContent, '管理密码： fixture-secret');
+    assert.equal(p.xiaomi(), 'welcome');
+    p.window.close();
+});
+
 for (const row of captures.scenarios) {
     test(row.manufacturer + ' ' + row.model + ' has a complete replay and persistent WAN verification', () => {
         assert.deepEqual(row.frames.map(([stage]) => stage),
