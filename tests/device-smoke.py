@@ -64,6 +64,31 @@ def open_main():
     wait_for("Профили установки")
 
 
+def check_router_header():
+    adb("shell", "svc", "wifi", "enable")
+    open_main()
+    wait_for("Шлюз ", timeout=55)
+    tap("Настроить роутер")
+    wait_for("Свернуть", field="android.widget.Button")
+    expanded = wait_for("", field="android.webkit.WebView")
+    expanded_top = int(re.findall(r"\d+", expanded.get("bounds"))[1])
+    snapshot("router-header-expanded")
+
+    tap("Свернуть", field="android.widget.Button")
+    wait_for("Развернуть", field="android.widget.Button")
+    collapsed = wait_for("", field="android.webkit.WebView")
+    collapsed_top = int(re.findall(r"\d+", collapsed.get("bounds"))[1])
+    assert expanded_top - collapsed_top >= 96, (expanded_top, collapsed_top)
+    assert not any(node.get("text") == "Диагностика" for node in hierarchy().iter("node"))
+    snapshot("router-header-collapsed")
+
+    tap("Развернуть", field="android.widget.Button")
+    wait_for("Диагностика", field="android.widget.Button")
+    restored = wait_for("", field="android.webkit.WebView")
+    assert int(re.findall(r"\d+", restored.get("bounds"))[1]) - collapsed_top >= 96
+    print(f"Collapsing the router header freed {expanded_top - collapsed_top} px for the web panel.", flush=True)
+
+
 try:
     open_main()
     snapshot("router")
@@ -100,6 +125,7 @@ try:
     wifi_panel = adb("shell", "am", "start", "-W", "-a", "android.settings.panel.action.WIFI").decode()
     assert "Status: ok" in wifi_panel, wifi_panel
     snapshot("wifi-panel")
+    check_router_header()
     print("Update, offline home, diagnostics, encrypted profile and complete demo passed on Android 35 at 320 dp / 130% font.")
 finally:
     snapshot("final-screen")

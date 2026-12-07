@@ -74,7 +74,10 @@ public final class RouterActivity extends Activity {
     private WebView browser;
     private String gateway;
     private RouterIdentity identity;
-    private TextView routerTitle, routerStatus;
+    private TextView routerTitle, routerStatus, compactStage;
+    private android.widget.Button headerToggle;
+    private android.widget.ScrollView headerScroll;
+    private boolean headerCollapsed;
     private int routerPage;
     private String xiaomiPanelUrl;
     private boolean xiaomiLocalized;
@@ -118,6 +121,7 @@ public final class RouterActivity extends Activity {
             capture = state.getString("capture");
             wifiPickerShown = state.getBoolean("wifiPickerShown");
             wifiPickerOpen = state.getBoolean("wifiPickerOpen");
+            headerCollapsed = state.getBoolean("headerCollapsed");
         }
         connectivity = getSystemService(ConnectivityManager.class);
         network = findWifi();
@@ -166,17 +170,33 @@ public final class RouterActivity extends Activity {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
         });
-        LinearLayout header = Ui.column(this);
-        Ui.pad(header, 12, 8);
+        LinearLayout headerBar = new LinearLayout(this);
+        headerBar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        Ui.pad(headerBar, 12, 4);
         routerTitle = Ui.text(this, "Роутер · " + gateway, 18, Ui.INK, true);
+        compactStage = Ui.text(this, SetupProgress.Stage.PANEL.label, 14, Ui.INK, true);
+        for (TextView title : new TextView[]{routerTitle, compactStage}) {
+            title.setMaxLines(2);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            headerBar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        headerToggle = Ui.button(this, "", false, () -> setHeaderCollapsed(!headerCollapsed));
+        LinearLayout.LayoutParams toggleParams = new LinearLayout.LayoutParams(-2, -2);
+        toggleParams.setMarginStart(Ui.dp(this, 8));
+        headerBar.addView(headerToggle, toggleParams);
+        Ui.add(page, headerBar, 0);
+
+        LinearLayout header = Ui.column(this);
+        header.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 8));
         routerStatus = Ui.text(this, "", 12, Ui.MUTED, false);
         routerStatus.setVisibility(android.view.View.GONE);
-        Ui.add(header, routerTitle, 0);
-        Ui.add(header, routerStatus, 2);
+        Ui.add(header, routerStatus, 0);
         progress = new SetupProgress(this);
-        progress.onStage(stage -> journal.state(stage == SetupProgress.Stage.RECONNECT ? "waiting" : "running",
-                stage.name(), "", false));
-        Ui.add(header, progress.view, 6);
+        progress.onStage(stage -> {
+            setCompactStage(stage);
+            journal.state(stage == SetupProgress.Stage.RECONNECT ? "waiting" : "running", stage.name(), "", false);
+        });
+        Ui.add(header, progress.view, 2);
         homeButton = Ui.button(this, "На главный экран", true, () -> MainActivity.returnFrom(this));
         homeButton.setVisibility(android.view.View.GONE);
         Ui.add(header, homeButton, 6);
@@ -204,9 +224,9 @@ public final class RouterActivity extends Activity {
         qualcommButton = addAction(xiaomiActions, "Xiaomi AX3000t\n(Qualcomm)", () -> promptXiaomi("Qualcomm"));
         Ui.add(header, xiaomiActions, 6);
 
-        android.widget.ScrollView headerScroll = new android.widget.ScrollView(this) {
+        headerScroll = new android.widget.ScrollView(this) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                int maxHeight = getResources().getDisplayMetrics().heightPixels / 2;
+                int maxHeight = Math.max(0, getResources().getDisplayMetrics().heightPixels / 2 - headerBar.getMeasuredHeight());
                 int limit = MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED
                         ? maxHeight : Math.min(maxHeight, MeasureSpec.getSize(heightSpec));
                 super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
@@ -214,6 +234,7 @@ public final class RouterActivity extends Activity {
         };
         headerScroll.addView(header);
         Ui.add(page, headerScroll, 0);
+        setHeaderCollapsed(headerCollapsed);
 
         browser = new WebView(this);
         browser.setSaveEnabled(false);
@@ -274,6 +295,19 @@ public final class RouterActivity extends Activity {
         browser.loadUrl("http://" + gateway + "/");
     }
 
+    private void setHeaderCollapsed(boolean collapsed) {
+        headerCollapsed = collapsed;
+        routerTitle.setVisibility(collapsed ? android.view.View.GONE : android.view.View.VISIBLE);
+        compactStage.setVisibility(collapsed ? android.view.View.VISIBLE : android.view.View.GONE);
+        headerScroll.setVisibility(collapsed ? android.view.View.GONE : android.view.View.VISIBLE);
+        headerToggle.setText(collapsed ? "Развернуть" : "Свернуть");
+        headerToggle.setContentDescription(collapsed ? "Развернуть шапку настроек" : "Свернуть шапку настроек");
+    }
+
+    private void setCompactStage(SetupProgress.Stage stage) {
+        compactStage.setText(pageFailed && stage == SetupProgress.Stage.PANEL ? "Панель недоступна" : stage.label);
+    }
+
     private void renderRouterHeader() {
         String manufacturer = identity == null ? "" : identity.manufacturer();
         boolean active = setupActive();
@@ -284,6 +318,7 @@ public final class RouterActivity extends Activity {
         }
         routerTitle.setText((identity == null ? "Роутер" : identity.name()) + " · " + gateway);
         Ui.setRouterLogo(routerTitle, manufacturer);
+        setCompactStage(progress.current());
         tendaButton.setVisibility(active || "Xiaomi".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
         xiaomiActions.setVisibility(active || "Tenda".equals(manufacturer) ? android.view.View.GONE : android.view.View.VISIBLE);
         String recommendation = identity == null ? "" : identity.xiaomiPlatform();
@@ -514,6 +549,7 @@ public final class RouterActivity extends Activity {
         applyingTenda = false;
         ++tendaSession;
         tendaButton.setText("Tenda — настроить");
+        if (headerCollapsed) setHeaderCollapsed(false);
         progress.show(progress.current(), action);
         journal.event("assistant", "setup-paused");
         journal.state(error.isEmpty() ? "paused" : "error", progress.current().name(), error, true);
@@ -1097,7 +1133,10 @@ public final class RouterActivity extends Activity {
 
     private void updateWifiPicker() {
         if (wifiPickerButton == null) return;
-        wifiPickerButton.setVisibility(reconnectSsid().isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+        boolean available = !reconnectSsid().isEmpty();
+        if (available && headerCollapsed && wifiPickerButton.getVisibility() != android.view.View.VISIBLE)
+            setHeaderCollapsed(false);
+        wifiPickerButton.setVisibility(available ? android.view.View.VISIBLE : android.view.View.GONE);
         wifiPickerButton.setEnabled(!wifiPickerOpen);
     }
 
@@ -1177,6 +1216,7 @@ public final class RouterActivity extends Activity {
     }
 
     private void showResult(SetupProgress.Stage stage, String message) {
+        if (headerCollapsed && homeButton.getVisibility() != android.view.View.VISIBLE) setHeaderCollapsed(false);
         progress.show(stage, message);
         homeButton.setVisibility(android.view.View.VISIBLE);
         homeButton.post(() -> homeButton.requestRectangleOnScreen(
@@ -1382,6 +1422,7 @@ public final class RouterActivity extends Activity {
         state.putString("capture", capture);
         state.putBoolean("wifiPickerShown", wifiPickerShown);
         state.putBoolean("wifiPickerOpen", wifiPickerOpen);
+        state.putBoolean("headerCollapsed", headerCollapsed);
     }
 
     @Override public void onBackPressed() {
