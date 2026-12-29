@@ -117,8 +117,13 @@ def check_live_survey():
     tap("Название и удаление", scroll=True)
     tap("Название объекта", field="android.widget.EditText")
     adb("shell", "input", "text", "Site42")
+    wait_for("Site42", field="android.widget.EditText")
     back()
+    snapshot("survey-label-input")
     tap("Сохранить", field="android.widget.Button")
+    # Wait for the transaction and archive re-read before force-stopping the process.
+    wait_for("Site42", field="android.widget.Button")
+    snapshot("survey-label-saved")
     open_main()
     tap("Отчёты Wi-Fi", scroll=True)
     tap("Site42")
