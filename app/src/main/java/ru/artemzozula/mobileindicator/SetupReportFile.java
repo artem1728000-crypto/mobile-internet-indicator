@@ -14,9 +14,13 @@ import java.io.IOException;
 import java.util.UUID;
 
 public final class SetupReportFile extends ContentProvider {
-    private static final String NAME = "router-report-[0-9a-f-]{36}\\.json";
+    private static final String NAME = "router-report-[0-9a-f-]{36}\\.(json|pdf)";
 
     static File newReport(Context context) throws IOException {
+        return newReport(context, false);
+    }
+
+    static File newReport(Context context, boolean pdf) throws IOException {
         File dir = reports(context);
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Report directory is unavailable");
         File[] previous = dir.listFiles();
@@ -25,7 +29,7 @@ public final class SetupReportFile extends ContentProvider {
             for (File file : previous)
                 if (file.getName().matches(NAME) && file.lastModified() < expire) file.delete();
         }
-        return new File(dir, "router-report-" + UUID.randomUUID() + ".json");
+        return new File(dir, "router-report-" + UUID.randomUUID() + (pdf ? ".pdf" : ".json"));
     }
 
     static Uri uri(Context context, File file) {
@@ -42,7 +46,10 @@ public final class SetupReportFile extends ContentProvider {
     }
 
     @Override public boolean onCreate() { return true; }
-    @Override public String getType(Uri uri) { return "application/json"; }
+    @Override public String getType(Uri uri) {
+        return uri.getLastPathSegment() != null && uri.getLastPathSegment().endsWith(".pdf")
+                ? "application/pdf" : "application/json";
+    }
 
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         File file = resolve(uri);

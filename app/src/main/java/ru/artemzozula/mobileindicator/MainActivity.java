@@ -36,7 +36,7 @@ public final class MainActivity extends Activity {
     }
     private TextView transport, headline, detail, sojka, yandex;
     private LinearLayout hero, wifiCard, wifiDetails, routerPanel, diagnosticsPanel;
-    private TextView wifiHint;
+    private TextView wifiHint, wifiQuality;
     private Button routerTab, diagnosticsTab;
     private boolean diagnosticsSelected;
     private TextView wifiSignal, wifiFrequency, wifiChannel, wifiSpeed, wifiAddress;
@@ -115,9 +115,13 @@ public final class MainActivity extends Activity {
         Ui.add(wifiCard, Ui.text(this, "Настройка роутера", 19, Ui.INK, true), 0);
         wifiHint = Ui.text(this, "", 14, Ui.MUTED, false);
         Ui.add(wifiCard, wifiHint, 4);
+        wifiQuality = Ui.text(this, "", 14, Ui.GREEN, true);
+        Ui.add(wifiCard, wifiQuality, 4);
         wifiGateway = Ui.button(this, "Настроить роутер", true, this::openRouter);
         wifiGateway.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         Ui.add(wifiCard, wifiGateway, 10);
+        Ui.add(wifiCard, Ui.button(this, "Приёмка Wi-Fi", false,
+                () -> startActivity(new Intent(this, SurveyActivity.class))), 8);
         wifiDetails = Ui.column(this);
         wifiDetails.setVisibility(android.view.View.GONE);
         wifiSignal = wifiRow("Сигнал");
@@ -134,6 +138,8 @@ public final class MainActivity extends Activity {
                 () -> startActivity(new Intent(this, ProfileActivity.class))), 8);
         Ui.add(routerPanel, Ui.button(this, "История настроек", false,
                 () -> startActivity(new Intent(this, SetupHistoryActivity.class))), 8);
+        Ui.add(routerPanel, Ui.button(this, "Отчёты Wi-Fi", false,
+                () -> startActivity(new Intent(this, SurveyArchiveActivity.class))), 8);
         Ui.add(routerPanel, Ui.button(this, "Демонстрация без роутера", false,
                 () -> startActivity(new Intent(this, SetupDemoActivity.class))), 8);
         check = Ui.button(this, "Проверить сейчас", true, () -> command(MonitorService.ACTION_REFRESH));
@@ -172,6 +178,10 @@ public final class MainActivity extends Activity {
         routerTab.setSelected(!diagnostics);
         diagnosticsTab.setTextColor(diagnostics ? Ui.BLUE : Ui.INK);
         routerTab.setTextColor(diagnostics ? Ui.INK : Ui.BLUE);
+        diagnosticsTab.setBackground(Ui.shape(this, diagnostics ? 0xFF1B3350 : Ui.SURFACE,
+                diagnostics ? Ui.BLUE : Ui.LINE, 16));
+        routerTab.setBackground(Ui.shape(this, diagnostics ? Ui.SURFACE : 0xFF1B3350,
+                diagnostics ? Ui.LINE : Ui.BLUE, 16));
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -247,6 +257,12 @@ public final class MainActivity extends Activity {
         android.net.ConnectivityManager manager = getSystemService(android.net.ConnectivityManager.class);
         android.net.Network network = RouterLink.activeWifi(this);
         WifiLink link = WifiLink.read(this, network);
+        boolean hasSignal = link != null && Survey.Signal.valid(link.rssi());
+        wifiQuality.setVisibility(hasSignal ? android.view.View.VISIBLE : android.view.View.GONE);
+        if (hasSignal) {
+            wifiQuality.setText(Survey.Signal.band(link.frequency()) + "  ·  " + link.rssi() + " дБм");
+            wifiQuality.setTextColor(link.rssi() < -75 ? Ui.RED : link.rssi() < -67 ? Ui.AMBER : Ui.GREEN);
+        }
         wifiSignal.setText(link != null && link.rssi() > -127 && link.rssi() < 0 ? link.rssi() + " дБм" : "—");
         wifiFrequency.setText(link != null && link.frequency() > 0 ? link.frequency() + " МГц" : "—");
         wifiChannel.setText(link != null && link.channel() > 0 ? Integer.toString(link.channel()) : "—");

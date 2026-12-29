@@ -54,8 +54,8 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
-          curl -fsSL -o previous.apk https://github.com/artem1728000-crypto/mobile-internet-indicator/releases/download/v3.0.4/mobile-internet-indicator.apk
-          echo 'b1a9485f76adebf5e482e65cf5fa66c258f392d88a039979d679404127a48ee2  previous.apk' | sha256sum -c
+          curl -fsSL -o previous.apk https://github.com/artem1728000-crypto/mobile-internet-indicator/releases/download/v3.0.10/mobile-internet-indicator.apk
+          echo '1ffc0205d2559a54eca0521d1b538b65a5025ce48a00ef506127c5609829adbf  previous.apk' | sha256sum -c
           adb install previous.apk
           adb install -r candidate/mobile-internet-indicator.apk
           adb shell svc wifi disable

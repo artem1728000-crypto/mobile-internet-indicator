@@ -27,6 +27,9 @@
         <activity android:name=".ProfileActivity" android:exported="false"/>
         <activity android:name=".SetupDemoActivity" android:exported="false"/>
         <activity android:name=".SetupHistoryActivity" android:exported="false"/>
+        <activity android:name=".SurveyActivity" android:exported="false"/>
+        <activity android:name=".SurveyArchiveActivity" android:exported="false"/>
+        <activity android:name=".ReportActivity" android:exported="false"/>
         <service android:name=".MonitorService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Continuous user-visible mobile connectivity status in the status bar"/>

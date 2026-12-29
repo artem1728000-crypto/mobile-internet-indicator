@@ -43,6 +43,8 @@ public final class SetupDemoActivity extends Activity {
             Ui.add(page, Ui.text(this, "Запись демонстрации недоступна.", 15, Ui.RED, false), 12);
             return;
         }
+        Ui.add(page, Ui.button(this, "Пример приёмки Wi-Fi", false,
+                () -> startActivity(SurveyActivity.demo(this))), 8);
         model = Ui.text(this, "", 18, Ui.INK, true);
         model.setVisibility(android.view.View.GONE);
         Ui.add(page, model, 16);

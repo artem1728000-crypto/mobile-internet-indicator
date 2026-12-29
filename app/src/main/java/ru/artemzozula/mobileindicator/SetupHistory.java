@@ -17,16 +17,20 @@ final class SetupHistory extends SQLiteOpenHelper {
     record Attempt(long id, long updated, String scenario, String model, String firmware, String version,
                    String status, String phase, String reason) {
         String label() {
-            return switch (scenario) {
-                case "Xiaomi/Qualcomm" -> "Xiaomi " + (model.isEmpty() ? "AX3000t" : model) + " (Qualcomm)";
-                case "Xiaomi/Mediatek" -> "Xiaomi " + (model.isEmpty() ? "AX3000t" : model) + " (Mediatek)";
-                case "Tenda/ax", "Tenda/wan" -> "Tenda AX12 Pro";
-                case "Tenda/rx" -> "Tenda RX2 Pro";
-                case "Tenda/tx" -> "Tenda TX2L Pro";
-                case "Tenda/merge" -> "Tenda · объединение Wi-Fi";
-                default -> scenario;
-            };
+            return routerLabel(scenario, model);
         }
+    }
+
+    static String routerLabel(String scenario, String model) {
+        return switch (scenario) {
+            case "Xiaomi/Qualcomm" -> "Xiaomi " + (model.isEmpty() ? "AX3000t" : model) + " (Qualcomm)";
+            case "Xiaomi/Mediatek" -> "Xiaomi " + (model.isEmpty() ? "AX3000t" : model) + " (Mediatek)";
+            case "Tenda/ax", "Tenda/wan" -> "Tenda AX12 Pro";
+            case "Tenda/rx" -> "Tenda RX2 Pro";
+            case "Tenda/tx" -> "Tenda TX2L Pro";
+            case "Tenda/merge" -> "Tenda · объединение Wi-Fi";
+            default -> scenario;
+        };
     }
 
     SetupHistory(Context context) {

@@ -43,12 +43,20 @@ public final class SetupHistoryActivity extends Activity {
         if (attempts.isEmpty())
             Ui.add(page, Ui.text(this, "Новые настройки автоматически появятся здесь.", 15, Ui.MUTED, false), 12);
         else Ui.add(page, Ui.button(this, "Экспорт всей истории", false, () -> options(0, "Вся история")), 10);
+        java.util.Map<Long, Survey> surveys = new java.util.HashMap<>();
+        try (SurveyStore store = new SurveyStore(this)) {
+            for (SurveyStore.Entry item : store.list()) surveys.put(item.survey().id(), item.survey());
+        } catch (android.database.sqlite.SQLiteException ignored) { /* History remains usable. */ }
         for (SetupHistory.Attempt entry : attempts) {
             String label = entry.label() + (entry.firmware().isEmpty() ? "" : " · " + entry.firmware())
                     + "\n" + dates.format(new Date(entry.id())) + " · " + duration(entry) + "\n" + status(entry);
             android.widget.Button button = Ui.button(this, label, false, () -> attempt(entry));
             button.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
             Ui.add(page, button, 8);
+            Survey report = surveys.get(entry.id());
+            if (report != null)
+                Ui.add(page, Ui.button(this, "Приёмка  ·  " + report.verdict() + "  ›", false,
+                        () -> startActivity(SurveyActivity.archive(this, report.id()))), 3);
         }
         if (new File(getFilesDir(), "router-journal.json").isFile())
             Ui.add(page, Ui.button(this, "Последний отдельный журнал", false,
@@ -62,7 +70,7 @@ public final class SetupHistoryActivity extends Activity {
 
     private static String status(SetupHistory.Attempt entry) {
         return switch (entry.status()) {
-            case "success" -> "Успешно";
+            case "success" -> "Настройка завершена";
             case "error" -> "Ошибка настройки";
             case "paused" -> "Приостановлено";
             case "waiting" -> "Ожидание Wi-Fi";

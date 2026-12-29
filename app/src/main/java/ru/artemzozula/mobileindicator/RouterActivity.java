@@ -31,6 +31,7 @@ public final class RouterActivity extends Activity {
     private static final int SAVE_JOURNAL = 3;
     private static final int READ_RESUME_WIFI = 4;
     private static final int PICK_WIFI = 5;
+    private static final int SURVEY = 6;
     private RouterJournal journal;
     private String journalExport;
     private static final String CAPTURE = """
@@ -87,7 +88,7 @@ public final class RouterActivity extends Activity {
     private SetupCheckpoint pending;
     private android.widget.Button resumeButton, mediatekButton, qualcommButton, verifyButton;
     private android.widget.Button wifiPickerButton;
-    private android.widget.Button homeButton;
+    private android.widget.Button homeButton, surveyButton, qrButton;
     private String setupMode = "", originalSsid = "";
     private long setupStarted;
     private boolean wifiSaved, tendaPostCheck, tendaWanVerify;
@@ -95,7 +96,11 @@ public final class RouterActivity extends Activity {
     private long reconnectStarted;
     private boolean xiaomiRetriedWan, tendaRetriedWan;
     private int xiaomiStep;
-    private int tendaReconnectAttempts, resultCheck;
+    private int tendaReconnectAttempts;
+    private Survey survey;
+    private SurveyRun.Target surveyTarget;
+    private SurveyRun surveyRun;
+    private String appliedSsid, qrPassword;
     private String lastResult;
     private String capture;
     private String tendaPassword;
@@ -197,7 +202,14 @@ public final class RouterActivity extends Activity {
             journal.state(stage == SetupProgress.Stage.RECONNECT ? "waiting" : "running", stage.name(), "", false);
         });
         Ui.add(header, progress.view, 2);
-        homeButton = Ui.button(this, "На главный экран", true, () -> MainActivity.returnFrom(this));
+        surveyButton = Ui.button(this, "Замеры по комнатам и PDF", true, this::openSurvey);
+        surveyButton.setVisibility(android.view.View.GONE);
+        Ui.add(header, surveyButton, 6);
+        qrButton = Ui.button(this, "Показать QR-код Wi-Fi", false,
+                () -> WifiQr.show(this, appliedSsid, qrPassword));
+        qrButton.setVisibility(android.view.View.GONE);
+        Ui.add(header, qrButton, 6);
+        homeButton = Ui.button(this, "На главный экран", false, () -> MainActivity.returnFrom(this));
         homeButton.setVisibility(android.view.View.GONE);
         Ui.add(header, homeButton, 6);
         wifiPickerButton = Ui.button(this, "Открыть список Wi-Fi", true, () -> openWifiPicker(false));
@@ -209,7 +221,7 @@ public final class RouterActivity extends Activity {
         });
         resumeButton.setVisibility(android.view.View.GONE);
         Ui.add(header, resumeButton, 6);
-        verifyButton = Ui.button(this, "Повторить проверку интернета", false, this::checkResultInternet);
+        verifyButton = Ui.button(this, "Повторить приёмку", false, this::checkResultInternet);
         verifyButton.setVisibility(android.view.View.GONE);
         Ui.add(header, verifyButton, 6);
         LinearLayout actions = new LinearLayout(this);
@@ -526,6 +538,12 @@ public final class RouterActivity extends Activity {
         setupStarted = existingAttempt == 0 ? System.currentTimeMillis() : existingAttempt;
         setupMode = mode;
         lastResult = null;
+        if (surveyRun != null) surveyRun.cancel();
+        survey = null;
+        surveyTarget = null;
+        appliedSsid = qrPassword = null;
+        qrButton.setVisibility(android.view.View.GONE);
+        surveyButton.setVisibility(android.view.View.GONE);
         homeButton.setVisibility(android.view.View.GONE);
         verifyButton.setVisibility(android.view.View.GONE);
         wifiSaved = false;
@@ -534,7 +552,6 @@ public final class RouterActivity extends Activity {
         xiaomiRetriedWan = false;
         tendaRetriedWan = false;
         journal.track(setupStarted, mode, identity, existingAttempt != 0, SetupProgress.Stage.PANEL.name());
-        ++resultCheck;
         renderRouterHeader();
     }
 
@@ -701,6 +718,7 @@ public final class RouterActivity extends Activity {
             if ("\"offline\"".equals(result) || "\"dhcp\"".equals(result) || "\"wifi-validating\"".equals(result))
                 progress.show(SetupProgress.Stage.WIFI, "Заполняем настройки Wi-Fi с режимом DHCP.");
             if ("\"applied\"".equals(result)) {
+                if (xiaomiPrepared) appliedSsid = xiaomiSsid;
                 xiaomiStep = 3;
                 xiaomiPrimaryWifiPending = true;
                 checkpoint();
@@ -976,6 +994,7 @@ public final class RouterActivity extends Activity {
                     tendaStep++;
                     tendaAttempt = 0;
                     tendaSsid = ssid;
+                    appliedSsid = ssid;
                     checkpoint();
                 } catch (org.json.JSONException ignored) {
                     finishTenda("Не удалось прочитать имя Wi-Fi.");
@@ -1083,7 +1102,7 @@ public final class RouterActivity extends Activity {
             pauseSetup("Подключись к настроенному Wi-Fi и продолжи проверку.", "reconnect-timeout");
             return;
         }
-        if (!boundWifi()) {
+        if (!boundWifi() || !ssidMatches(network)) {
             Network candidate = RouterLink.activeWifi(this);
             if (candidate == null || !gateway.equals(RouterLink.from(connectivity.getLinkProperties(candidate)).gateway())
                     || !ssidMatches(candidate) || !connectivity.bindProcessToNetwork(candidate)) {
@@ -1209,9 +1228,23 @@ public final class RouterActivity extends Activity {
 
     private void completeSetup(String wan) {
         String expected = xiaomiRunning ? xiaomiSsid : tendaSsid;
-        boolean joined = expected != null && !expected.isEmpty() && expected.equals(RouterLink.ssid(this, network));
+        String actual = RouterLink.ssid(this, network);
+        boolean named = expected != null && !expected.isEmpty();
+        if (!boundWifi() || (named && !actual.isEmpty() && !expected.equals(actual))) {
+            pauseSetup("Подключись к настроенной сети Wi-Fi и продолжи проверку.");
+            return;
+        }
+        boolean joined = named && expected.equals(actual);
+        if (named && expected.equals(appliedSsid)
+                && !setupMode.equals("Tenda/merge") && !setupMode.equals("Tenda/wan")) {
+            qrPassword = xiaomiRunning ? xiaomiPassword : tendaPassword;
+            qrButton.setVisibility(android.view.View.VISIBLE);
+        }
+        surveyTarget = SurveyRun.Target.read(this, network);
+        survey = new Survey(setupStarted, SetupHistory.routerLabel(setupMode, identity == null ? "" : identity.model()),
+                wan, wifiSaved, joined, java.util.Collections.emptyList());
         String wifi = "Wi-Fi: " + (wifiSaved ? "сеть сохранена в Android" : "сохранение в Android не подтверждено")
-                + (joined ? ", подключение подтверждено." : ".");
+                + (joined ? ", имя совпало." : ", имя не подтверждено.");
         long elapsed = Math.max(0, (System.currentTimeMillis() - setupStarted) / 1000);
         lastResult = "Панель роутера отвечает.\n" + wifi + "\n" + wan
                 + "\nВремя настройки: " + elapsed / 60 + " мин " + elapsed % 60 + " с.";
@@ -1236,32 +1269,43 @@ public final class RouterActivity extends Activity {
         if (headerCollapsed && homeButton.getVisibility() != android.view.View.VISIBLE) setHeaderCollapsed(false);
         progress.show(stage, message);
         homeButton.setVisibility(android.view.View.VISIBLE);
-        homeButton.post(() -> homeButton.requestRectangleOnScreen(
-                new android.graphics.Rect(0, 0, homeButton.getWidth(), homeButton.getHeight())));
+        headerScroll.post(() -> headerScroll.scrollTo(0, 0));
     }
 
     private void checkResultInternet() {
-        if (lastResult == null) return;
-        if (!boundWifi()) {
-            showResult(SetupProgress.Stage.DONE, lastResult + "\nИнтернет: проверка по Wi-Fi роутера недоступна.");
-            return;
-        }
-        String summary = lastResult;
+        if (lastResult == null || survey == null) return;
         verifyButton.setVisibility(android.view.View.VISIBLE);
         verifyButton.setEnabled(false);
-        showResult(SetupProgress.Stage.VERIFY, summary);
-        int check = ++resultCheck;
-        Network verified = network;
-        new Thread(() -> {
-            String internet = MonitorService.routerInternet(verified);
-            runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed() && check == resultCheck) {
-                    verifyButton.setEnabled(true);
-                    showResult(SetupProgress.Stage.DONE, summary + "\nИнтернет: "
-                            + (boundWifi() && verified.equals(network) ? internet : "Wi-Fi сменился во время проверки."));
+        surveyButton.setEnabled(false);
+        showResult(SetupProgress.Stage.VERIFY, lastResult + "\nПроверяем сигнал и доступ к сайтам…");
+        surveyRun = new SurveyRun(this, surveyTarget, new SurveyRun.Listener() {
+            @Override public void reading(int number, WifiLink link) {
+                progress.show(SetupProgress.Stage.VERIFY, lastResult + "\nПриёмка Wi-Fi  ·  " + number + " из 5");
+            }
+
+            @Override public void finished(Survey.Sample sample) {
+                verifyButton.setEnabled(true);
+                if (sample == null || !boundWifi()) {
+                    showResult(SetupProgress.Stage.DONE, lastResult + "\nWi-Fi сменился. Замер отменён.");
+                    return;
                 }
-            });
-        }, "router-result").start();
+                survey = survey.with(Survey.Room.START, sample);
+                try (SurveyStore store = new SurveyStore(RouterActivity.this)) {
+                    store.save(survey);
+                } catch (android.database.sqlite.SQLiteException | org.json.JSONException error) {
+                    Toast.makeText(RouterActivity.this, "Не удалось сохранить приёмку", Toast.LENGTH_LONG).show();
+                }
+                surveyButton.setVisibility(android.view.View.VISIBLE);
+                surveyButton.setEnabled(true);
+                showResult(SetupProgress.Stage.DONE, lastResult + "\n" + sample.summary());
+            }
+        });
+        surveyRun.start();
+    }
+
+    private void openSurvey() {
+        if (survey == null) return;
+        startActivityForResult(SurveyActivity.live(this, survey, surveyTarget), SURVEY);
     }
 
     private void evaluateRouterScript(String script, android.webkit.ValueCallback<String> callback) {
@@ -1368,6 +1412,14 @@ public final class RouterActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == SURVEY && survey != null) {
+            Survey latest = SurveyStore.read(this, survey.id());
+            if (latest != null) {
+                survey = latest;
+                showResult(SetupProgress.Stage.DONE, lastResult + "\n" + survey.find(Survey.Room.START).current().summary());
+            }
+            return;
+        }
         if (request == PICK_WIFI) {
             wifiPickerOpen = false;
             updateWifiPicker();
@@ -1448,6 +1500,8 @@ public final class RouterActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (surveyRun != null) surveyRun.cancel();
+        qrPassword = null;
         if (setupActive() && progress != null) journal.state("paused", progress.current().name(), "window-closed", true);
         journal.close();
         tendaPassword = null;

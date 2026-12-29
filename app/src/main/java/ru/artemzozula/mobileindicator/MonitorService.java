@@ -27,8 +27,8 @@ public final class MonitorService extends Service {
     private static final int NOTIFICATION_ID = 1;
     private static final int TIMEOUT_MS = 3000;
     private static final long INTERVAL_MS = 30_000;
-    private static final String SOJKA_URL = "https://sojka.mobiforce.ru/";
-    private static final String YANDEX_URL = "https://ya.ru/";
+    static final String SOJKA_URL = "https://sojka.mobiforce.ru/";
+    static final String YANDEX_URL = "https://ya.ru/";
 
     static final String ACTION_REFRESH = "refresh";
     static final String ACTION_MODE = "mode";
@@ -239,7 +239,7 @@ public final class MonitorService extends Service {
         });
     }
 
-    private static HttpsResult probeHttps(Network network, String url) {
+    static HttpsResult probeHttps(Network network, String url) {
         long started = SystemClock.elapsedRealtime();
         HttpsURLConnection connection = null;
         try {
@@ -257,12 +257,6 @@ public final class MonitorService extends Service {
         } finally {
             if (connection != null) connection.disconnect();
         }
-    }
-
-    static String routerInternet(Network network) {
-        if (probeHttps(network, SOJKA_URL).responded()) return "Сойка отвечает через Wi-Fi роутера.";
-        if (probeHttps(network, YANDEX_URL).responded()) return "Через Wi-Fi отвечает только ya.ru.";
-        return "HTTPS через Wi-Fi не подтверждён.";
     }
 
     private void publish(long checkedAt, HttpsResult sojka, long yandexMs, String standard, int dbm) {
