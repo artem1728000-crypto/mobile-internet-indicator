@@ -238,7 +238,10 @@ public final class RouterActivity extends Activity {
 
         headerScroll = new android.widget.ScrollView(this) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                int maxHeight = Math.max(0, getResources().getDisplayMetrics().heightPixels / 2 - headerBar.getMeasuredHeight());
+                // After setup the next actions matter more than the idle web panel.
+                // The compact header still gives immediate access to the full panel.
+                int screen = getResources().getDisplayMetrics().heightPixels;
+                int maxHeight = Math.max(0, (lastResult == null ? screen / 2 : screen) - headerBar.getMeasuredHeight());
                 int limit = MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED
                         ? maxHeight : Math.min(maxHeight, MeasureSpec.getSize(heightSpec));
                 super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));

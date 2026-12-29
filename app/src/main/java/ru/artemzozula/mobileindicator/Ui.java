@@ -32,7 +32,8 @@ final class Ui {
         darkSystemBars(activity);
         ScrollView scroll = new ScrollView(activity);
         scroll.setBackgroundColor(BACK);
-        scroll.setClipToPadding(false);
+        // Keep scrolling text clear of the status bar and gesture navigation.
+        scroll.setClipToPadding(true);
         scroll.setFillViewport(true);
         if (Build.VERSION.SDK_INT >= 30) {
             scroll.setOnApplyWindowInsetsListener((view, insets) -> {

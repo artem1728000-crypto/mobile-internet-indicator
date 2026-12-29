@@ -77,7 +77,7 @@ record Survey(long id, String router, String wan, boolean saved, boolean joined,
         Reach reach() {
             if (!sojka.responded()) return yandex.responded() ? Reach.YANDEX : Reach.NONE;
             if (!yandex.responded()) return Reach.SOJKA;
-            return serverError() ? Reach.ERROR : Reach.BOTH;
+            return sojka.code() >= 400 || yandex.code() >= 400 ? Reach.ERROR : Reach.BOTH;
         }
 
         boolean serverError() { return sojka.code() >= 500 || yandex.code() >= 500; }
@@ -143,27 +143,31 @@ record Survey(long id, String router, String wan, boolean saved, boolean joined,
 
     int reached() {
         int count = 0;
-        for (Point p : points) if (p.current.reach() == Reach.BOTH) count++;
+        for (Point p : points) if (p.current.sojka.responded() && p.current.yandex.responded()) count++;
         return count;
+    }
+
+    boolean hasErrors() {
+        for (Point p : points) if (p.current.reach() != Reach.BOTH) return true;
+        return false;
     }
 
     String verdict() {
         if (points.isEmpty()) return "Нет замеров";
-        if (points.size() == 1 && reached() == 0) return points.get(0).current.reach().title;
+        if (points.size() == 1 && hasErrors()) return points.get(0).current.reach().title;
         if (reached() < points.size()) return "Проверь доступ к сайтам";
+        if (hasErrors()) return "Есть ответы с ошибкой";
         Point worst = weakest();
         if (worst != null && worst.current.signal.weak()) return "Есть слабая зона";
         for (Point p : points) if (!p.current.signal.known()) return "Есть ответы HTTPS";
         if (worst != null && worst.current.signal.marginal()) return "Средний сигнал";
-        for (Point p : points)
-            if (p.current.sojka.code() >= 400 || p.current.yandex.code() >= 400) return "Есть ответы с ошибкой";
         return "Связь в норме";
     }
 
     String advice() {
         if (points.isEmpty()) return "";
         Point worst = weakest();
-        if (worst != null && worst.current.signal.weak()) {
+        if (!hasErrors() && worst != null && worst.current.signal.weak()) {
             return worst.room.label + " — слабый сигнал. Перенеси роутер ближе к этой зоне или выше, затем повтори замер в той же точке.";
         }
         for (Point p : points) {

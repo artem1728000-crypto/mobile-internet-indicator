@@ -200,8 +200,11 @@ def check_automatic_survey():
     tap("Начать", field="android.widget.Button")
     wait_for("Итог настройки", timeout=45)
     wait_for("закреплён порт 1")
+    action = wait_for("Замеры по комнатам", field="android.widget.Button")
+    _, top, _, bottom = map(int, re.findall(r"\d+", action.get("bounds")))
+    assert bottom - top >= 96, "The result must show a usable survey button without scrolling"
     snapshot("automatic-result")
-    tap("Замеры по комнатам", scroll=("360", "575", "360", "270", "300"))
+    tap_node(action, "Замеры по комнатам")
     wait_for("Добавить комнату", scroll=True)
     wait_for("Результат настройки", scroll=True)
     wait_for("закреплён порт 1", scroll=True)

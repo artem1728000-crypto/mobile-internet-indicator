@@ -58,7 +58,7 @@ final class SurveyPdf {
         text("Точек с ответами", 280, 115, 113, 10, SECONDARY, false);
         int count = survey.points().size();
         text(survey.reached() + " из " + count, 280, 135, 113, 15, INK, true);
-        text("Оба сайта без 5xx", 280, 150, 113, 10, SECONDARY, false);
+        text("По обоим сайтам", 280, 150, 113, 10, SECONDARY, false);
         box(402, 109, 1, 37, 0, 0xFFCDDFDF);
         text("Минимум сигнала", 418, 115, 130, 10, SECONDARY, false);
         text(worst == null ? "Нет данных" : worst.current().signal().value(),

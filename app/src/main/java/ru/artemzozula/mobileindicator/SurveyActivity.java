@@ -177,7 +177,7 @@ public final class SurveyActivity extends Activity {
         if (archived || run != null) return;
         if (demo) {
             survey = survey.with(room, synthetic(-56, 5180, 36, 113, 68));
-            render("Демонстрация. После перестановки сигнал стал сильнее.");
+            render("");
             return;
         }
         if (target == null || target.current(this) == null) {
@@ -253,14 +253,26 @@ public final class SurveyActivity extends Activity {
             return;
         }
         Point worst = survey.weakest();
-        boolean warning = survey.reached() != survey.points().size() || worst != null && worst.current().signal().marginal();
+        boolean warning = survey.hasErrors() || worst != null && worst.current().signal().marginal();
         int accent = warning ? Ui.AMBER : worst == null ? Ui.BLUE : Ui.GREEN;
         LinearLayout summary = card(page, warning ? 0xFF755737 : 0xFF296353);
         Ui.add(summary, Ui.text(this, survey.verdict(), 21, accent, true), 0);
-        String stats = "Оба сайта без 5xx  ·  " + survey.reached() + " из " + survey.points().size();
+        String stats = "Оба сайта ответили  ·  " + survey.reached() + " из " + survey.points().size();
         if (worst != null && survey.points().size() > 1)
             stats += "\nМинимум  ·  " + worst.room().label + "  " + worst.current().signal().value();
         Ui.add(summary, Ui.text(this, stats, 14, Ui.INK, true), 6);
+        Point latest = null;
+        for (Point p : survey.points()) {
+            if (!p.difference().isEmpty() && (latest == null || p.current().time() > latest.current().time()))
+                latest = p;
+        }
+        if (latest != null) {
+            Signal before = latest.first().signal(), after = latest.current().signal();
+            String change = latest.room().label + "  ·  " + latest.difference() + "\n"
+                    + before.value() + " → " + after.value();
+            if (!before.band().equals(after.band())) change += "\n" + before.band() + " → " + after.band();
+            Ui.add(summary, Ui.text(this, change, 14, Ui.BLUE, true), 8);
+        }
         Ui.add(summary, Ui.text(this, survey.advice(), 14, Ui.MUTED, false), 8);
         if (!archived && !demo) {
             live = Ui.text(this, "", 15, Ui.BLUE, true);

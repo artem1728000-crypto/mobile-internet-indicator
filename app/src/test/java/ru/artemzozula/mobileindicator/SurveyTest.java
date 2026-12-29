@@ -54,8 +54,11 @@ public class SurveyTest {
         assertEquals(Reach.SOJKA, sample(-40, 200, -1).reach());
         assertEquals(Reach.ERROR, sample(-40, 503, 200).reach());
         assertEquals(Reach.ERROR, sample(-40, 200, 500).reach());
-        assertEquals(Reach.BOTH, sample(-40, 403, 302).reach());
-        assertEquals("Есть ответы с ошибкой", manual(1).with(Room.START, sample(-40, 403, 302)).verdict());
+        assertEquals(Reach.ERROR, sample(-40, 403, 302).reach());
+        Survey error = manual(1).with(Room.START, sample(-40, 403, 302));
+        assertEquals(1, error.reached());
+        assertTrue(error.hasErrors());
+        assertEquals("Сервер вернул ошибку", error.verdict());
         Survey survey = manual(1).with(Room.START, sample(-50, 204, 200))
                 .with(Room.HALL, sample(-60, -1, -1));
         assertEquals(1, survey.reached());
@@ -64,7 +67,7 @@ public class SurveyTest {
 
     @Test public void firstMeasurementSurvivesRetestsAndJsonRoundTrip() throws Exception {
         Survey original = manual(2).with(Room.START, sample(-49, 200, 200))
-                .with(Room.OFFICE, sample(-83, -1, 200));
+                .with(Room.OFFICE, sample(-83, 200, 200));
         assertEquals(Room.OFFICE, original.weakest().room());
         assertTrue(original.advice().contains("Кабинет"));
         Survey improved = original.with(Room.OFFICE, sample(-66, 200, 200))
@@ -73,7 +76,7 @@ public class SurveyTest {
         assertEquals(2, improved.points().size());
         assertEquals(2, improved.reached());
         assertEquals("Связь в норме", improved.verdict());
-        assertEquals(1, original.reached());
+        assertEquals(2, original.reached());
         assertEquals(improved, Survey.parse(improved.json().toString()));
         assertEquals("", original.find(Room.OFFICE).difference());
         assertFalse(improved.installed());
