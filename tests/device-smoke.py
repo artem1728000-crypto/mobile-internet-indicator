@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 import time
@@ -184,6 +185,34 @@ def check_last_router_password():
     print("Router password was visible and could be reused after restarting the app.", flush=True)
 
 
+def check_automatic_survey():
+    # The loopback panel now represents an already configured Xiaomi. No changes
+    # to Wi-Fi, Android network prompts or password submission are needed here.
+    panel = Path(os.environ["RUNNER_TEMP"]) / "router-panel" / "index.html"
+    panel.write_text("""<!doctype html><meta charset="utf-8"><title>MiWiFi</title>
+        <h3>WAN口选择</h3>
+        <select id="wanCheck" name="wancheckSelect"><option value="fixed">固定WAN口</option></select>
+        <div class="ipt-text dummy">固定WAN口</div>
+        <div class="wanListDiv active"><span class="portsIndex">1</span></div>
+        """, encoding="utf-8")
+    open_router_password()
+    tap("Использовать прошлый пароль", field="android.widget.Button")
+    tap("Начать", field="android.widget.Button")
+    wait_for("Итог настройки", timeout=45)
+    wait_for("закреплён порт 1")
+    snapshot("automatic-result")
+    tap("Замеры по комнатам", scroll=("360", "575", "360", "270", "300"))
+    wait_for("Добавить комнату", scroll=True)
+    wait_for("Результат настройки", scroll=True)
+    wait_for("закреплён порт 1", scroll=True)
+    snapshot("automatic-installation")
+    open_main()
+    tap("История настроек", scroll=True)
+    tap("Приёмка  ·", field="android.widget.Button", scroll=True)
+    wait_for("Сохранённый отчёт")
+    print("Simulated Xiaomi WAN confirmation led to automatic acceptance and linked history.", flush=True)
+
+
 try:
     open_main()
     time.sleep(1)
@@ -225,6 +254,7 @@ try:
     check_router_header()
     check_live_survey()
     check_last_router_password()
+    check_automatic_survey()
     print("Update, offline home, diagnostics, encrypted profile and complete demo passed on Android 35 at 320 dp / 130% font.")
 finally:
     snapshot("final-screen")
